@@ -96,7 +96,7 @@
 | `--speed` | Playback speed for audio preprocessing or visual-mode video. Reduces Groq cost (priced by duration) but may reduce accuracy. Values other than `1.0` skip YouTube captions. Any positive value. | `1.0` |
 | `--language` | `auto` or explicit code for captions/transcription | `auto` |
 | `--output-language` | Summary language; `auto`, `none`, or name | `auto` |
-| `--output-format` | `markdown`, `json`, or `html` | `markdown` |
+| `--output-format` | `markdown`, `json`, `html`, or `pdf` (needs the `pdf` extra) | `markdown` |
 | `--parallel-calls` | Concurrent API requests | `10` (from `summarizer.yaml`; code fallback `30`) |
 | `--max-tokens` | Max output tokens per chunk | `4096` |
 | `--cobalt-url` | Cobalt base URL for fallback downloads | `http://localhost:9000` |
@@ -177,3 +177,20 @@ Includes metadata:
 ```bash
 python -m summarizer --source "URL" --output-format html
 ```
+
+### PDF
+
+A printable A4 document with the title, source, date and model on top. Needs the `pdf` extra (`pipx install "martino-summarize[pdf]"`).
+
+```bash
+python -m summarizer --source "URL" --output-format pdf
+```
+
+To print summaries saved earlier, without summarizing again:
+
+```bash
+python -m summarizer pdf summaries/watch_20260101_120000.md            # writes summaries/watch_20260101_120000.pdf
+python -m summarizer pdf summaries/watch_20260101_120000.md -o talk.pdf
+```
+
+See [Print to PDF](../features/print-to-pdf).

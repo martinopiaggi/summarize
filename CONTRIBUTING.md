@@ -53,6 +53,8 @@ All user-facing surfaces (CLI, API, Streamlit, Telegram bot, Docker) should call
 
 Config flows through `summarizer.config_file.merge_configs()` and `summarizer.api_utils.build_runtime_config()`.
 
+Printable PDFs go through `summarizer.pdf.render_pdf()`: the layout lives in `summarizer/pdf/template.typ`, and `summarizer/pdf/markup.py` passes summary text to Typst only as string literals, so a summary cannot run Typst code. Do not add another PDF path.
+
 ## Pull requests
 
 1. Fork and branch from `main`

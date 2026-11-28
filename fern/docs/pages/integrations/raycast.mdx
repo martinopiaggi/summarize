@@ -18,7 +18,7 @@ The extension provides **two commands**:
 - **Summarize** — type or paste the video URL directly next to the command (no need to copy to clipboard first).
 - **Summarize Clipboard** — read the video URL from your clipboard (classic behavior).
 
-Both send the URL to the Summarize HTTP API and show the result in a Raycast detail view. You can copy or paste the summary with one keystroke.
+Both send the URL to the Summarize HTTP API and show the result in a Raycast detail view. You can copy or paste the summary with one keystroke, or save it as a printable PDF.
 
 ## Requirements
 
@@ -91,6 +91,7 @@ A successful build creates a `dist/` folder and confirms there are no TypeScript
 4. The summary appears in a detail view. Press:
    - **↵ Return** to copy the summary
    - **⌘ V** (macOS) or **Ctrl + V** (Windows), or the paste action, to insert it into the frontmost app
+   - **⌘ P** (macOS) or **Ctrl + P** (Windows) to **Save as PDF**: the API lays it out, Raycast saves it to your Downloads folder and opens it. The API server needs the `pdf` extra (`pipx install "martino-summarize[server,pdf]"`); see [Print to PDF](../features/print-to-pdf)
 
 ### Option B: Summarize from Clipboard
 

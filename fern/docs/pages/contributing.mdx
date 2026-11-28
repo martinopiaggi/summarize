@@ -70,6 +70,8 @@ Config flows through `summarizer.config_file.merge_configs()` and `summarizer.ap
 
 External transcript services plug in as sidecars: one module in `summarizer/sidecars/` that satisfies the `Sidecar` protocol. The pipeline already handles order, fallback, and caching. See [Transcript Sidecar](../integrations/transcript-sidecar).
 
+Printable PDFs go through `summarizer.pdf.render_pdf()`: the layout lives in `summarizer/pdf/template.typ`, and `summarizer/pdf/markup.py` passes summary text to Typst only as string literals, so a summary cannot run Typst code. Do not add another PDF path. See [Print to PDF](../features/print-to-pdf).
+
 ## Pull Requests
 
 1. Fork and branch from `main`

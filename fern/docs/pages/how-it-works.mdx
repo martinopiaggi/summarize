@@ -2,7 +2,7 @@
 
 ## Architecture
 
-Four surfaces — the CLI, the Streamlit webapp, the HTTP API, and the [Telegram bot](../integrations/telegram) — all drive the same engine.
+Four surfaces — the CLI, the Streamlit webapp, the HTTP API, and the [Telegram bot](../integrations/telegram) — all drive the same engine, and print through the same [PDF renderer](../features/print-to-pdf).
 
 ```mermaid
 flowchart TD
@@ -15,6 +15,7 @@ flowchart TD
   core --> jev[chunking and JEV] --> prov
   core --> vis[visual mode] --> prov
   core --> out[summaries]
+  out -.-> pdf[printable PDF, optional]
 ```
 
 ## Pipeline
@@ -98,6 +99,7 @@ If a downloader does not support a URL or fails, the next one is tried automatic
 | `.env` | API keys matched by URL keyword or conventional env var names |
 | `summarizer/prompts.json` | Summary style templates |
 | `summarizer/sidecars/` | Optional transcript sidecars, one module each |
+| `summarizer/pdf/template.typ` | Layout of printed PDFs (see [Print to PDF](../features/print-to-pdf)) |
 
 ## Processing Paths
 

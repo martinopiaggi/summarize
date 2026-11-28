@@ -94,7 +94,7 @@ python -m summarizer [OPTIONS]
 | Flag | Description | Default |
 |------|-------------|---------|
 | `--output-dir` | Directory to save summaries | `summaries` |
-| `--output-format` | `markdown`, `json`, or `html` | `markdown` |
+| `--output-format` | `markdown`, `json`, `html`, or `pdf` (printable PDF, needs the `pdf` extra) | `markdown` |
 | `--no-save` | Print to stdout only, don't save file | `False` |
 | `--visual` | Send video directly to a video-capable model (skips transcription) | `False` |
 | `--verbose`, `-v` | Detailed progress output | `False` |
@@ -156,6 +156,10 @@ python -m summarizer --type "Local File" --source "./lecture.mp4" --provider gro
 
 # Batch process
 python -m summarizer --source "URL1" "URL2" "URL3" --provider gemini
+
+# Printable PDF, straight away or from a summary saved earlier (needs the pdf extra)
+python -m summarizer --source "URL" --output-format pdf
+python -m summarizer pdf summaries/watch_20260207_234533.md
 
 # Optional transcript sidecar (requires TRANSCRIPTFETCH_API_KEY in .env)
 python -m summarizer --sidecar transcriptfetch --source "URL"

@@ -2,7 +2,7 @@
 
 Attach a Telegram bot to Summarize. Send it a link, a video, an audio file or a voice message; it replies with the summary as a formatted Markdown message. Headings, lists, tables, code and quotes render natively thanks to Telegram [rich messages](https://core.telegram.org/bots/api#rich-message-formatting-options) (Bot API 10.1+).
 
-The bot runs on your machine like the CLI: it uses your `summarizer.yaml`, your `.env` keys and the same pipeline. No extra dependencies are needed.
+The bot runs on your machine like the CLI: it uses your `summarizer.yaml`, your `.env` keys and the same pipeline. No extra dependencies are needed, except the `pdf` extra for **Print PDF** (the Docker image includes it).
 
 ## Before You Start
 
@@ -63,6 +63,7 @@ Under every summary:
 - **Markdown** sends the summary as a `.md` file.
 - **Transcript** sends the cached transcript as a `.txt` file.
 - **Restyle** redoes the summary in another [style](../usage/summary-styles). The transcript is cached, so only the LLM runs again.
+- **🖨 Print PDF** sends the summary as a printable PDF (see [Print to PDF](../features/print-to-pdf)). Without the `pdf` extra on the bot's machine, the button answers with the command to install it.
 
 Long summaries are split at block boundaries into several messages. If Telegram rejects a rich message, or your Bot API server predates rich messages, that part is sent as plain text, so a summary is never lost.
 

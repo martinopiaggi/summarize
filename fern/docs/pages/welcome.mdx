@@ -36,6 +36,9 @@ More background on this project: [martino.im/Summarize](https://martino.im/Summa
   <Card title="Web UI" icon="fa-solid fa-window-maximize">
     Streamlit interface with history, Mermaid rendering, themes, and one-click share
   </Card>
+  <Card title="Print to PDF" icon="fa-solid fa-print">
+    Typeset A4 PDFs from every interface, with clickable timestamps, tables and highlighted code. No LaTeX needed
+  </Card>
   <Card title="Docker Ready" icon="fa-brands fa-docker">
     Full-stack Compose with optional Cobalt and proxy support
   </Card>
@@ -66,11 +69,12 @@ summarizer --source "https://www.youtube.com/watch?v=arj7oStGLkU"
 
 The summary is saved to `summaries/watch_YYYYMMDD_HHMMSS.md`.
 
-For the HTTP API or all extras:
+For the HTTP API, printable PDFs, or all extras:
 
 ```bash
 pipx install "martino-summarize[server]"   # HTTP API
-pipx install "martino-summarize[all]"      # server + whisper + litellm
+pipx install "martino-summarize[pdf]"      # Print to PDF
+pipx install "martino-summarize[all]"      # server + whisper + litellm + pdf
 ```
 
 ### Quick Start (Docker)
@@ -104,6 +108,8 @@ docker pull ghcr.io/martinopiaggi/summarize:latest
 | **Docker** | `docker compose up -d` |
 | **Agent Skill** | [`.agent/skills/summarize/SKILL.md`](https://github.com/martinopiaggi/summarize/blob/main/.agent/skills/summarize/SKILL.md) |
 | **Raycast** | [`extensions/raycast-summarize/`](https://github.com/martinopiaggi/summarize/tree/main/extensions/raycast-summarize) |
+
+Every interface can also print a summary as a PDF: see [Print to PDF](../features/print-to-pdf).
 
 See the [HTTP API guide](../usage/http-api) for endpoint details, request examples, and CORS configuration.
 

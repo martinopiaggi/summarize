@@ -1,0 +1,63 @@
+# Print to PDF
+
+Every interface can turn a summary into a printable PDF: an A4 document with the title, source, date and model on top, typeset by [Typst](https://typst.app) inside Python. No LaTeX, browser or system library is involved.
+
+## Install
+
+PDF export is an optional extra: the Typst compiler and a Markdown parser, about 30 MB of self-contained wheels for Windows, macOS and Linux.
+
+```bash
+pipx install "martino-summarize[pdf]"   # or [all]
+pip install -e ".[pdf]"                  # from a clone
+```
+
+The Docker image includes it. Without it, the Streamlit button is disabled with a hint, Telegram answers with the install command, the CLI stops before summarizing, and the HTTP API returns `501`.
+
+## Where to Find It
+
+| Interface | How |
+|-----------|-----|
+| Streamlit | **Print PDF** next to **Download**, on the Summary and the Transcript tab |
+| CLI | `--output-format pdf` saves new summaries as PDFs; `summarizer pdf FILE...` prints saved ones |
+| HTTP API | `POST /pdf` with the summary Markdown returns `application/pdf` (see [HTTP API](../usage/http-api)) |
+| Telegram | **🖨 Print PDF** under every summary |
+| Raycast | **Save as PDF** (⌘P / Ctrl+P) saves it to Downloads and opens it |
+
+## CLI
+
+```bash
+# Summarize straight to PDF: summaries/watch_20260101_120000.pdf
+summarizer --source "URL" --output-format pdf
+
+# Print summaries saved earlier, next to them or to a chosen file
+summarizer pdf summaries/watch_20260101_120000.md
+summarizer pdf summaries/watch_20260101_120000.md -o talk.pdf
+```
+
+`summarizer pdf` reads the `# Summary for:` header that saved summaries start with, so the PDF shows their source and date. With `--no-save`, `--output-format pdf` writes the PDF to standard output when it is redirected (`> summary.pdf`). If the layout ever fails, the summary is saved as Markdown instead, so no API call is wasted.
+
+## What It Looks Like
+
+- **Title**: the summary's own title when it opens with one (a `# Heading`, a bold first line, or the `**TITLE**` that styles such as Distill Wisdom write), otherwise the source. The style is printed above the title; source, date and model below it.
+- Headings become PDF bookmarks; links, timestamps and the source stay clickable.
+- A summary of a long video keeps its parts: each part starts with a small timestamp that links to that moment of the video.
+- Tables, syntax-highlighted code, quotes and nested lists are kept, and straight quotes become typographic ones.
+- **Mermaid diagrams** need a browser to draw, so the PDF prints their source with a **View the diagram** link that opens it on [mermaid.live](https://mermaid.live). The diagram travels in the link's fragment, which browsers never send to a server.
+- Transcripts print one line per caption, with the timestamps in their own column.
+
+## Fonts
+
+The text fonts are embedded in Typst (Libertinus Serif and DejaVu Sans Mono), so every machine prints the same. Characters they lack, such as Chinese, Japanese, Korean or emoji, come from the system fonts. Desktops have them; the Docker image only adds emoji. For CJK text in Docker, mount a folder of fonts:
+
+```yaml
+services:
+  summarizer:
+    volumes:
+      - ./fonts:/usr/local/share/fonts:ro
+```
+
+or build an image on top that runs `apt-get install fonts-noto-cjk`.
+
+## Safety
+
+Summaries come from an LLM and can repeat anything a video says. The PDF never runs them as code: every piece of text reaches Typst as a string literal, and Typst can only read files from an empty temporary folder.

@@ -99,6 +99,8 @@ navigation:
         path: ./docs/pages/features/transcription.mdx
       - page: Webapp
         path: ./docs/pages/features/webapp.mdx
+      - page: Print to PDF
+        path: ./docs/pages/features/print-to-pdf.mdx
       - page: Caching
         path: ./docs/pages/features/caching.mdx
       - page: JEV Prefiltering

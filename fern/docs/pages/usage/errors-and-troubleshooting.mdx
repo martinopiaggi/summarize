@@ -89,6 +89,17 @@ See [Transcript Sidecar](../integrations/transcript-sidecar) for setup.
 
 A job that fails in the Telegram bot shows the same error messages as the CLI, in place of its status message. Problems with the bot itself (a rejected token, `409 Conflict`, a bot that never answers in a group, files over 20 MB) are covered in [Telegram Bot → Troubleshooting](../integrations/telegram#troubleshooting).
 
+## PDF Export Errors
+
+| Message or symptom | Fix |
+|--------------------|-----|
+| `PDF export needs the pdf extra: pip install "martino-summarize[pdf]"`, HTTP `501` on `POST /pdf`, or a disabled **Print PDF** button | Install the extra on the machine that runs the summarizer: `pipx install "martino-summarize[pdf]"` (`[server,pdf]` for the HTTP API), or `pip install -e ".[pdf]"` in a clone |
+| `Invalid binary data format: <class 'function'>` on the **Print PDF** button | Streamlit is older than 1.52: `pip install -U "streamlit>=1.52"` |
+| `Refusing to write a PDF to the terminal` | `--output-format pdf` with `--no-save` needs standard output redirected to a file (`> summary.pdf`), or drop `--no-save` |
+| `--output works with one input file only` | `summarizer pdf -o` takes a single file; without `-o`, each PDF is written next to its input |
+| Boxes instead of Chinese, Japanese, Korean or emoji characters | The machine has no font with those characters. The Docker image ships emoji only: see [Print to PDF](../features/print-to-pdf#fonts) to add more |
+| `Could not lay out the PDF: …` | A layout bug: please [open an issue](https://github.com/martinopiaggi/summarize/issues) with the summary. The CLI saves the summary as Markdown instead |
+
 ## Configuration Errors
 
 Requests that include the removed `audio_speed` field return HTTP `422` on the API. YAML configs with `audio-speed` or `audio_speed` raise a `ConfigurationError` at merge time. Use `speed` everywhere instead.

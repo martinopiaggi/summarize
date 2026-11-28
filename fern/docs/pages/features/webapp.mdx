@@ -18,7 +18,7 @@ Text files bypass audio processing entirely and go straight to summarization.
 
 Paste a link in the **URL** tab, or drop a file in the **File** tab, then press **Run**. The File tab also has **Paste from clipboard**, which summarizes pasted text as a `.txt` source, and **Clear**, which drops the current file.
 
-After running a source, switch between **Summary** and **Transcript**. The transcript tab shows the complete cached transcript when available (not the passages selected by JEV). **Download**, **Copy to clipboard**, and **Publish** (share on tinypaste) use whichever tab is selected. If no transcript is available for a result, the transcript actions are hidden. Summaries restored from disk do not include their transcripts.
+After running a source, switch between **Summary** and **Transcript**. The transcript tab shows the complete cached transcript when available (not the passages selected by JEV). **Download**, **Print PDF**, **Copy to clipboard**, and **Publish** (share on tinypaste) use whichever tab is selected. **Print PDF** lays the tab out as a printable PDF when you click it; it needs the `pdf` extra, which the Docker image includes. See [Print to PDF](print-to-pdf). If no transcript is available for a result, the transcript actions are hidden. Summaries restored from disk do not include their transcripts.
 
 ## Job Lifecycle
 
@@ -33,7 +33,7 @@ stateDiagram-v2
   Running --> Failed: exception
   Done --> Panel: store, history, render
   Failed --> Panel: show traceback
-  Panel --> Idle: copy, download, or publish
+  Panel --> Idle: copy, download, print, or publish
 ```
 
 ## Sidebar Controls

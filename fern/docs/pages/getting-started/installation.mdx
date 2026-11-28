@@ -39,7 +39,13 @@ Each of those tools may depend on **pydantic**. When one package upgrades `pydan
     summarizer serve
     ```
 
-    **All extras** (server + local Whisper + LiteLLM):
+    **Printable PDFs** (adds the Typst compiler, no system libraries; see [Print to PDF](../features/print-to-pdf)):
+
+    ```bash
+    pipx install "martino-summarize[pdf]"
+    ```
+
+    **All extras** (server + local Whisper + LiteLLM + PDF):
 
     ```bash
     pipx install "martino-summarize[all]"
@@ -94,6 +100,7 @@ Each of those tools may depend on **pydantic**. When one package upgrades `pydan
   </Tab>
   <Tab title="Streamlit GUI">
     ```bash
+    pip install -r requirements.txt   # Streamlit and the pdf extra for Print PDF
     python -m streamlit run app.py
     ```
 

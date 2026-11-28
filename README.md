@@ -11,6 +11,7 @@ https://github.com/user-attachments/assets/d59e4879-f527-47c0-bdcc-bc512a87ce94
 - **11+ sources**: Local-first summarization for YouTube, Instagram, TikTok, X, Reddit, Facebook, Drive, Dropbox, local files
 - **Bring your own API keys**: Works with any OpenAI-compatible LLM, Perplexity models, LiteLLM
 - **CLI · Streamlit · HTTP API · Telegram bot · Docker · Raycast · Agent skill**
+- **Print to PDF** from every interface: typeset A4 documents with clickable timestamps, no LaTeX needed
 - **Transcript cache** + optional JEV prefiltering + optional Cobalt sidecar for yt-dlp fallbacks + optional vision mode
 - **Optional transcript sidecar**: [TranscriptFetch](https://transcriptfetch.com) fetches YouTube, TikTok, and Instagram transcripts from servers where YouTube blocks downloads
 

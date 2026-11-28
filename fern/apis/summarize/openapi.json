@@ -215,6 +215,47 @@
           }
         }
       }
+    },
+    "/pdf": {
+      "post": {
+        "summary": "Print a summary as PDF",
+        "description": "Lay out a summary as a printable PDF (needs the pdf extra on the server).",
+        "operationId": "pdf_pdf_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PdfRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The printable PDF",
+            "content": {
+              "application/pdf": {}
+            }
+          },
+          "500": {
+            "description": "Typst could not lay out the document"
+          },
+          "501": {
+            "description": "The pdf extra is not installed on the server"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -897,6 +938,74 @@
         },
         "title": "HTTPValidationError",
         "type": "object"
+      },
+      "PdfRequest": {
+        "properties": {
+          "markdown": {
+            "type": "string",
+            "maxLength": 2000000,
+            "minLength": 1,
+            "title": "Markdown",
+            "description": "Summary Markdown, e.g. the summary field of /summarize (a saved summary's header is understood too)"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "Title; default: the summary's own, else the source"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "Source URL or file name shown under the title"
+          },
+          "prompt_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Type",
+            "description": "Summary style shown above the title"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model",
+            "description": "Model shown under the title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "markdown"
+        ],
+        "title": "PdfRequest"
       },
       "ProviderInfo": {
         "properties": {

@@ -31,6 +31,8 @@ pip install "martino-summarize[server]"
 
 This installs `fastapi`, `uvicorn`, and `python-multipart`. If startup fails with a pydantic version error, see [Errors and Troubleshooting](../usage/errors-and-troubleshooting).
 
+`POST /pdf` also needs the `pdf` extra: `pipx install "martino-summarize[server,pdf]"`.
+
 ## Starting the Server
 
 ```bash
@@ -76,6 +78,7 @@ When using `*`, credentials are automatically disabled for security compliance.
 | `POST` | `/summarize` | Summarize a URL or file path |
 | `POST` | `/summarize/upload` | Summarize an uploaded file |
 | `POST` | `/summarize/batch` | Summarize multiple sources |
+| `POST` | `/pdf` | Print a summary as PDF |
 
 ## Endpoint Reference
 
@@ -239,6 +242,34 @@ curl -X POST http://localhost:8000/summarize/batch \
 |-------|------|-------------|
 | `sources` | array of strings | **Required.** List of URLs or file paths |
 | ... | ... | All other fields from `POST /summarize` |
+
+### `POST /pdf`
+
+Lay out a summary you already have as a printable PDF: no summarization runs. The response is the PDF itself (`application/pdf`), with a file name such as `watch_20260101_120000.pdf` in `Content-Disposition`. See [Print to PDF](../features/print-to-pdf) for what it looks like.
+
+```bash
+curl -X POST http://localhost:8000/pdf \
+  -H "Content-Type: application/json" \
+  -d '{
+    "markdown": "**What is it about?**\nProcrastination.",
+    "source": "https://youtube.com/watch?v=VIDEO_ID",
+    "prompt_type": "Questions and answers",
+    "model": "openai/gpt-oss-120b"
+  }' \
+  -o summary.pdf
+```
+
+#### Request body
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `markdown` | string | **Required.** The summary Markdown, e.g. the `summary` field of `/summarize`. A saved summary's `# Summary for:` header is read for the source and date |
+| `title` | string | Title; default: the summary's own title, else the source |
+| `source` | string | Source URL or file name shown under the title |
+| `prompt_type` | string | Summary style shown above the title |
+| `model` | string | Model shown under the title |
+
+It returns `501` when the server lacks the `pdf` extra, with the install command in `detail`.
 
 ## Authentication
 
@@ -410,3 +441,5 @@ Summarization is long-running and I/O-heavy. The API runs each job in a thread p
 | `200` | Request processed (check `success` field for business-level failures) |
 | `413` | Upload exceeds 500 MB |
 | `422` | Request validation failed (bad enum value, out-of-range number, etc.) |
+| `500` | `POST /pdf` could not lay out the document |
+| `501` | `POST /pdf` without the `pdf` extra installed on the server |
