@@ -1,9 +1,11 @@
 """Printable PDFs of summaries and transcripts, shared by every interface.
 
-``markup.py`` turns the Markdown into Typst, ``template.typ`` lays it out,
-and the ``typst`` package compiles it in process: no LaTeX, browser or system
-library involved. Both come with the optional extra:
-``pip install "martino-summarize[pdf]"``.
+``markup.py`` turns the Markdown into Typst, ``diagrams.py`` has Pele draw its
+Mermaid diagrams as SVG, ``template.typ`` lays it out, and the ``typst``
+package compiles it in process: no LaTeX, browser or system library involved.
+All of it comes with the optional extra: ``pip install "martino-summarize[pdf]"``
+(Pele only where its JavaScript engine has wheels; elsewhere diagrams print as
+source).
 """
 
 from __future__ import annotations

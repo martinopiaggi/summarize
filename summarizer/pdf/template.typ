@@ -25,19 +25,39 @@
   )
 })
 
-// Mermaid needs a browser to draw, so the PDF keeps the source and links
-// to mermaid.live, which draws it from the link alone.
-#let mermaid(code, url: none) = block(width: 100%, breakable: true, {
-  block(sticky: true, below: 0.5em, {
-    set text(font: mono, size: 6.5pt, tracking: 0.1em, fill: muted)
-    [MERMAID DIAGRAM]
-    if url != none {
-      h(1fr)
-      link(url, text(fill: accent-ink)[VIEW THE DIAGRAM ↗])
-    }
-  })
-  raw(code, block: true, lang: "mermaid")
-})
+// A Mermaid diagram arrives as SVG drawn by Pele (see diagrams.py). Without
+// one (a syntax error, or no Pele on this machine) its source is printed.
+// Both link to mermaid.live, which draws the diagram from the link alone.
+#let mermaid(code, url: none, svg: none) = {
+  let label(body) = text(font: mono, size: 6.5pt, tracking: 0.1em, fill: accent-ink, body)
+  if svg != none {
+    block(width: 100%, above: 1.5em, below: 1.5em, {
+      // Natural size, shrunk to the text width and to a height that still fits
+      // the first page under the title, since an image cannot break across pages.
+      align(center, layout(size => {
+        let natural = measure(image(bytes(svg), format: "svg"))
+        let scale = if natural.width > 0pt and natural.height > 0pt {
+          calc.min(1, size.width / natural.width, size.height * 0.68 / natural.height)
+        } else { 1 }
+        image(bytes(svg), format: "svg", width: natural.width * scale)
+      }))
+      if url != none {
+        block(above: 0.6em, align(right, link(url, label[OPEN IN MERMAID.LIVE ↗])))
+      }
+    })
+  } else {
+    block(width: 100%, breakable: true, {
+      block(sticky: true, below: 0.5em, {
+        text(font: mono, size: 6.5pt, tracking: 0.1em, fill: muted)[MERMAID DIAGRAM]
+        if url != none {
+          h(1fr)
+          link(url, label[VIEW THE DIAGRAM ↗])
+        }
+      })
+      raw(code, block: true, lang: "mermaid")
+    })
+  }
+}
 
 // The timestamp at the start of a transcript line.
 #let stamp(time) = box(width: 4.4em, text(font: mono, size: 0.78em, fill: muted, time))

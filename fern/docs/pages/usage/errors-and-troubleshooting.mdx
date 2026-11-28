@@ -97,6 +97,7 @@ A job that fails in the Telegram bot shows the same error messages as the CLI, i
 | `Invalid binary data format: <class 'function'>` on the **Print PDF** button | Streamlit is older than 1.52: `pip install -U "streamlit>=1.52"` |
 | `Refusing to write a PDF to the terminal` | `--output-format pdf` with `--no-save` needs standard output redirected to a file (`> summary.pdf`), or drop `--no-save` |
 | `--output works with one input file only` | `summarizer pdf -o` takes a single file; without `-o`, each PDF is written next to its input |
+| A Mermaid diagram prints as source | Pele could not draw it, usually because of a syntax error: the log names the line (`Mermaid diagram printed as source: …`), and **View the diagram** opens it on mermaid.live. On platforms without Pele, such as Intel Macs, every diagram prints as source |
 | Boxes instead of Chinese, Japanese, Korean or emoji characters | The machine has no font with those characters. The Docker image ships emoji only: see [Print to PDF](../features/print-to-pdf#fonts) to add more |
 | `Could not lay out the PDF: …` | A layout bug: please [open an issue](https://github.com/martinopiaggi/summarize/issues) with the summary. The CLI saves the summary as Markdown instead |
 

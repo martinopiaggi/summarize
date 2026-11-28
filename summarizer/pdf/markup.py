@@ -18,6 +18,8 @@ from typing import Any, Iterable, List, Optional, Tuple
 from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
+from .diagrams import mermaid_svg
+
 # The pipeline's chunk headers: "00:23:34 - https://youtu.be/...&t=1414" or "00:23:34".
 _CHUNK_RE = re.compile(r"^(\d{1,2}:\d{2}:\d{2})(?:\s+-\s+(https?://\S+))?$")
 _TRANSCRIPT_LINE_RE = re.compile(r"^(\d{1,2}:\d{2}:\d{2})\s+(.*)$")
@@ -70,15 +72,23 @@ def typst_value(value: Any) -> str:
 
 
 def summary_to_typst(markdown: str) -> Tuple[Optional[str], str]:
-    """Convert a summary into (title, body); the title is None when it has none."""
-    blocks = list(SyntaxTreeNode(_PARSER.parse(markdown or "")).children)
-    chunk_headers = [block for block in blocks if _chunk_header(block)]
-    if len(chunk_headers) > 1:
-        return None, _blocks(blocks)  # every part has its own title
-    if chunk_headers:  # a single part: its timestamp says nothing
-        blocks.remove(chunk_headers[0])
-    title = _take_title(blocks)
-    return title, _blocks(blocks)
+    """Convert a summary into (title, body); the title is None when it has none.
+
+    The pipeline joins one LLM answer per chunk, each under a timestamp
+    header. Every answer is parsed on its own, so one cut off inside a code
+    fence cannot swallow the next. A lone header says nothing and is dropped.
+    """
+    parts = _split_at_chunk_headers(markdown or "")
+    if sum(1 for header, _ in parts if header) <= 1:
+        blocks = _parse("\n\n".join(text for _, text in parts))
+        return _take_title(blocks), _blocks(blocks)
+    rendered = []
+    for header, text in parts:
+        if header:
+            time, url = header
+            rendered.append(f"#chunk({string(time)}, url: {typst_value(url)})")
+        rendered.append(_blocks(_parse(text)))  # every part has its own title
+    return None, "\n\n".join(part for part in rendered if part)
 
 
 def transcript_to_typst(transcript: str) -> str:
@@ -94,6 +104,27 @@ def transcript_to_typst(transcript: str) -> str:
         else:
             paragraphs.append(_text(line))
     return "\n\n".join(paragraphs)
+
+
+def _split_at_chunk_headers(markdown: str) -> List[Tuple[Optional[Tuple[str, Optional[str]]], str]]:
+    """[(header, text)] at each chunk header the pipeline writes between blank lines."""
+    lines = markdown.replace("\r\n", "\n").split("\n")
+    parts: List[Tuple[Optional[Tuple[str, Optional[str]]], List[str]]] = [(None, [])]
+    for index, line in enumerate(lines):
+        match = _CHUNK_RE.match(line.strip())
+        alone = (index == 0 or not lines[index - 1].strip()) and (index + 1 == len(lines) or not lines[index + 1].strip())
+        if match and alone:
+            url = match[2]
+            if url and "?" not in url and "&" in url:
+                url = url.replace("&", "?", 1)  # the pipeline appends "&t=" even to youtu.be/ID
+            parts.append(((match[1], url), []))
+        else:
+            parts[-1][1].append(line)
+    return [(header, "\n".join(text)) for header, text in parts]
+
+
+def _parse(markdown: str) -> List[SyntaxTreeNode]:
+    return list(SyntaxTreeNode(_PARSER.parse(markdown)).children)
 
 
 def _take_title(blocks: List[SyntaxTreeNode]) -> Optional[str]:
@@ -162,10 +193,6 @@ def _block(node: SyntaxTreeNode) -> str:
 
 
 def _paragraph(node: SyntaxTreeNode) -> str:
-    header = _chunk_header(node)
-    if header:
-        time, url = header
-        return f"#chunk({string(time)}, url: {typst_value(url)})"
     inline = node.children[0].children
     body = _inline(inline)
     meaningful = _meaningful(inline)
@@ -173,19 +200,6 @@ def _paragraph(node: SyntaxTreeNode) -> str:
         # A bold line alone ("**IDEAS**", a question) labels what follows: keep them together.
         return f"#block(sticky: true)[{body}]"
     return body
-
-
-def _chunk_header(node: SyntaxTreeNode) -> Optional[Tuple[str, Optional[str]]]:
-    """(time, url) of a top-level "00:23:34 - URL" paragraph, else None."""
-    if node.type != "paragraph" or node.parent is None or node.parent.type != "root":
-        return None
-    match = _CHUNK_RE.match(node.children[0].content.strip())
-    if not match:
-        return None
-    url = match[2]
-    if url and "?" not in url and "&" in url:
-        url = url.replace("&", "?", 1)  # the pipeline appends "&t=" even to youtu.be/ID
-    return match[1], url
 
 
 def _list(node: SyntaxTreeNode) -> str:
@@ -204,7 +218,8 @@ def _fence(node: SyntaxTreeNode) -> str:
     lang = re.sub(r"[^\w+#.-]", "", info[0].lower())[:30] if info else ""
     code = node.content.rstrip("\n")
     if lang == "mermaid":
-        return f"#mermaid({string(code)}, url: {string(_mermaid_live_url(code))})"
+        svg = typst_value(mermaid_svg(code))
+        return f"#mermaid({string(code)}, url: {string(_mermaid_live_url(code))}, svg: {svg})"
     lang_arg = f", lang: {string(lang)}" if lang else ""
     return f"#raw(block: true{lang_arg}, {string(code)})"
 

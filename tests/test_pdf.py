@@ -110,6 +110,18 @@ def test_titles_come_only_from_unambiguous_openings(markup):
     assert '"https://youtu.be/x?t=600"' in body  # the pipeline's "&t=" on a query-less URL
 
 
+def test_an_answer_cut_off_inside_a_fence_does_not_swallow_the_next(markup, monkeypatch):
+    # A chunk whose answer hit the token limit mid-diagram, as in real summaries.
+    monkeypatch.setattr(markup, "mermaid_svg", lambda code: None)
+    summary = (
+        "00:00:00 - https://youtu.be/x&t=0\n\n```mermaid\ngraph TD\n  A --> B\n  P\n\n"
+        "00:10:00 - https://youtu.be/x&t=600\n\nSecond part.\n\n```python\nprint(1)\n```"
+    )
+    _, body = markup.summary_to_typst(summary)
+    assert body.count("#chunk(") == 2 and '#"Second part."' in body
+    assert '#raw(block: true, lang: "python", "print(1)")' in body
+
+
 def test_chunk_headers_are_only_top_level_timestamps(markup):
     _, body = markup.summary_to_typst("Intro\n\n- 00:12:00\n- item\n\n> 00:13:00")
     assert "#chunk(" not in body and '#"00:12:00"' in body
@@ -128,6 +140,45 @@ def test_mermaid_link_draws_the_same_diagram_on_mermaid_live(markup):
     packed = url.split("pako:")[1]
     state = json.loads(zlib.decompress(base64.urlsafe_b64decode(packed + "=" * (-len(packed) % 4))))
     assert state == {"code": code, "mermaid": "{}"}
+
+
+def test_pele_css_becomes_plain_values_typst_can_draw():
+    from summarizer.pdf.diagrams import resolve_css
+
+    svg = (
+        '<svg style="--_bg:var(--pele-bg,#fff);--_a:var(--pele-surface-alt,#e6e6e6);'
+        'font-family:var(--pele-font,sans-serif)">'
+        '<rect fill="var(--_a)"/><rect fill="color-mix(in srgb,var(--_a) 50%,var(--_bg))"/>'
+        '<text fill="var(--undeclared)">x</text></svg>'
+    )
+    resolved = resolve_css(svg)
+    assert "var(" not in resolved and "color-mix" not in resolved
+    assert '<rect fill="#e6e6e6"/>' in resolved and '<rect fill="#f2f2f2"/>' in resolved  # 50% with white
+    assert "font-family:'Libertinus Serif'" in resolved  # a font embedded in Typst
+    assert '<text fill="currentColor">' in resolved
+
+
+def test_diagrams_print_as_source_without_pele_or_when_it_fails(monkeypatch):
+    import types
+
+    from summarizer.pdf import diagrams
+
+    monkeypatch.setitem(sys.modules, "mermaidx", None)  # not installed on this platform
+    assert diagrams.mermaid_svg("graph LR\n  A --> B") is None
+
+    def syntax_error(code, backend):
+        raise RuntimeError("Pele rendering failed: PeleError: Parse error on line 2:\n  subclass A\n--^")
+
+    monkeypatch.setitem(sys.modules, "mermaidx", types.SimpleNamespace(render=syntax_error))
+    assert diagrams.mermaid_svg("graph LR\n  subclass A") is None
+
+
+def test_drawn_diagrams_reach_the_template(markup, monkeypatch):
+    fence = "```mermaid\ngraph LR\n  A --> B\n```"
+    monkeypatch.setattr(markup, "mermaid_svg", lambda code: '<svg id="d"/>')
+    assert markup.summary_to_typst(fence)[1].endswith('svg: "<svg id=\\"d\\"/>")')
+    monkeypatch.setattr(markup, "mermaid_svg", lambda code: None)
+    assert markup.summary_to_typst(fence)[1].endswith("svg: none)")
 
 
 def test_transcript_lines_keep_their_timestamps_apart(markup):
@@ -187,6 +238,20 @@ def test_summary_text_cannot_run_typst_code(tmp_path, monkeypatch):
 def test_pdf_title_metadata_uses_the_summary_title():
     pdf = pdf_module.render_pdf("# Main title\n\n## Part one\n\nText", source="https://youtu.be/abc")
     assert b"Main title" in pdf and b"/Outlines" in pdf  # heading bookmarks
+
+
+@needs_typst
+def test_pele_draws_mermaid_into_the_pdf():
+    pytest.importorskip("mermaidx")
+    from summarizer.pdf.diagrams import mermaid_svg
+
+    svg = mermaid_svg("graph LR\n  A[#import x and #read y] -->|// not a comment| B[Done]")
+    assert svg.startswith("<svg") and "<text" in svg
+    assert "var(" not in svg and "<foreignObject" not in svg
+    assert mermaid_svg("graph TD\n  subclass A,B animal") is None  # a syntax error prints as source
+    # The SVG text holds Typst syntax, yet it only reaches Typst as a string literal.
+    pdf = pdf_module.render_pdf("```mermaid\ngraph LR\n  A[#import x and #read y] -->|// not a comment| B[Done]\n```")
+    assert pdf.startswith(b"%PDF-")
 
 
 def test_missing_extra_is_reported_with_the_install_command(monkeypatch):

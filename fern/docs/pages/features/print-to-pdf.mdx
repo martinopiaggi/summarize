@@ -4,7 +4,7 @@ Every interface can turn a summary into a printable PDF: an A4 document with the
 
 ## Install
 
-PDF export is an optional extra: the Typst compiler and a Markdown parser, about 30 MB of self-contained wheels for Windows, macOS and Linux.
+PDF export is an optional extra: the Typst compiler, a Markdown parser and [Pele](https://github.com/obsidianmd/pele) for Mermaid diagrams, about 40 MB of self-contained wheels for Windows, macOS and Linux.
 
 ```bash
 pipx install "martino-summarize[pdf]"   # or [all]
@@ -42,7 +42,8 @@ summarizer pdf summaries/watch_20260101_120000.md -o talk.pdf
 - Headings become PDF bookmarks; links, timestamps and the source stay clickable.
 - A summary of a long video keeps its parts: each part starts with a small timestamp that links to that moment of the video.
 - Tables, syntax-highlighted code, quotes and nested lists are kept, and straight quotes become typographic ones.
-- **Mermaid diagrams** need a browser to draw, so the PDF prints their source with a **View the diagram** link that opens it on [mermaid.live](https://mermaid.live). The diagram travels in the link's fragment, which browsers never send to a server.
+- **Mermaid diagrams** are drawn as vector graphics in the document's font by [Pele](https://github.com/obsidianmd/pele), Obsidian's Mermaid renderer, running in an embedded JavaScript engine: no browser. A link under each one opens it on [mermaid.live](https://mermaid.live) to zoom or edit it; the diagram travels in the link's fragment, which browsers never send to a server.
+- A diagram Pele cannot draw, usually because of a syntax error, prints as source with that link, and mermaid.live shows where the error is. Pele runs on Windows, Apple silicon Macs and 64-bit Linux, including the Docker image; on other platforms, such as Intel Macs, every diagram prints as source.
 - Transcripts print one line per caption, with the timestamps in their own column.
 
 ## Fonts

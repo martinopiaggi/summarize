@@ -49,9 +49,12 @@ server = [
     "python-multipart>=0.0.6",
 ]
 # Printable PDFs: the Typst compiler ships as a self-contained wheel, no system libraries.
+# mermaidx draws Mermaid diagrams with Pele in an embedded JS engine; it is only installed
+# where that engine has wheels, and elsewhere diagrams print as source.
 pdf = [
     "typst>=0.15",
     "markdown-it-py>=3.0",
+    "mermaidx>=0.11.3; (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64'))",
 ]
 all = [
     "openai-whisper",
@@ -61,6 +64,7 @@ all = [
     "python-multipart>=0.0.6",
     "typst>=0.15",
     "markdown-it-py>=3.0",
+    "mermaidx>=0.11.3; (sys_platform == 'win32' and platform_machine != 'ARM64') or (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64'))",
 ]
 
 [project.scripts]
