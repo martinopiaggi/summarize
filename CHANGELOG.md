@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Print to PDF in every interface: **Print PDF** in Streamlit (Summary and Transcript tabs), `--output-format pdf` and `summarizer pdf FILE...` (prints saved summaries) on the CLI, `POST /pdf` in the HTTP API, a **🖨 Print PDF** button under Telegram summaries, and **Save as PDF** in Raycast. Summaries are typeset in process by [Typst](https://typst.app): A4, with the title, style, source, date and model on top, heading bookmarks, clickable links and timestamps, tables, highlighted code and typographic quotes; Mermaid diagrams print as source with a link that draws them on mermaid.live. Optional `pdf` extra (`pip install "martino-summarize[pdf]"`, also in `all`): self-contained wheels, no LaTeX, browser or system libraries. See [Print to PDF](https://summarize.martino.im/features/print-to-pdf)
+
+### Changed
+
+- The Streamlit app needs Streamlit 1.52 or later, which builds the PDF only when you click **Print PDF**
+- The Docker image includes the `pdf` extra and an emoji font for printed PDFs
+
 ## [0.6.0] - 2026-11-18
 
 ### Added

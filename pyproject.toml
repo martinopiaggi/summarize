@@ -48,12 +48,19 @@ server = [
     "uvicorn[standard]>=0.23.0",
     "python-multipart>=0.0.6",
 ]
+# Printable PDFs: the Typst compiler ships as a self-contained wheel, no system libraries.
+pdf = [
+    "typst>=0.15",
+    "markdown-it-py>=3.0",
+]
 all = [
     "openai-whisper",
     "litellm>=1.80.0,<1.87",
     "fastapi>=0.100.0",
     "uvicorn[standard]>=0.23.0",
     "python-multipart>=0.0.6",
+    "typst>=0.15",
+    "markdown-it-py>=3.0",
 ]
 
 [project.scripts]
@@ -72,3 +79,4 @@ include = ["summarizer*"]
 
 [tool.setuptools.package-data]
 summarizer = ["prompts.json"]
+"summarizer.pdf" = ["*.typ"]

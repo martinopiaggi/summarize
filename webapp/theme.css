@@ -352,7 +352,8 @@ label[data-testid="stWidgetLabel"],
 }
 
 .stButton > button:disabled,
-.stButton > button[kind="primary"]:disabled {
+.stButton > button[kind="primary"]:disabled,
+.stDownloadButton > button:disabled {
     opacity: 0.4 !important;
     cursor: not-allowed !important;
 }

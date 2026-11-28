@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from pathlib import Path
 from typing import List, Optional
 from .core import main, CONFIG
 from .progress import print_status
@@ -13,6 +14,7 @@ from .config_file import (
     create_example_config,
 )
 from .api_utils import build_runtime_config, format_output, get_file_extension
+from .pdf import INSTALL_HINT, PdfExportError, parse_saved_summary, pdf_available, render_pdf
 from .sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS
 
 
@@ -36,6 +38,10 @@ Examples:
 
   # Start the Telegram bot (TELEGRAM_BOT_TOKEN in .env)
   python -m summarizer telegram
+
+  # Summarize straight to a printable PDF, or print a saved summary
+  python -m summarizer --source "URL" --output-format pdf
+  python -m summarizer pdf summaries/watch_20260101_120000.md
 """,
     )
 
@@ -104,6 +110,19 @@ Examples:
         "--debug",
         action="store_true",
         help="Log every update Telegram delivers, to see what reaches the bot (default: TELEGRAM_DEBUG)",
+    )
+
+    # ── PDF subcommand ──
+    pdf_parser = subparsers.add_parser(
+        "pdf",
+        help="Print saved Markdown summaries as PDFs",
+        description="Lay out saved Markdown summaries (e.g. from summaries/) as printable PDFs.",
+    )
+    pdf_parser.add_argument("files", nargs="+", help="Markdown summaries to print")
+    pdf_parser.add_argument(
+        "-o",
+        "--output",
+        help="PDF file to write (one input only; default: the input name with .pdf)",
     )
 
     # ── Summarization arguments (main parser) ──
@@ -182,9 +201,9 @@ Examples:
     parser.add_argument(
         "--output-format",
         "-f",
-        choices=["markdown", "json", "html"],
+        choices=["markdown", "json", "html", "pdf"],
         default="markdown",
-        help="Output format (default: markdown)",
+        help="Output format; pdf needs the pdf extra (default: markdown)",
     )
     parser.add_argument(
         "--no-save",
@@ -299,10 +318,25 @@ def process_url(
             "prompt_type": config.get("prompt_type", ""),
             "model": config.get("model", ""),
         }
-        formatted = format_output(summary, url, output_format, metadata)
+        if output_format == "pdf":
+            try:
+                formatted = render_pdf(
+                    summary, source=url, style=metadata["prompt_type"], model=metadata["model"]
+                )
+            except PdfExportError as exc:
+                # The summary cost real API calls: keep it as Markdown rather than lose it.
+                print_status(f"No PDF ({exc}); saving Markdown instead", "WARNING", True)
+                output_format = "markdown"
+                formatted = format_output(summary, url, output_format, metadata)
+        else:
+            formatted = format_output(summary, url, output_format, metadata)
 
         if no_save:
-            print(formatted)
+            if isinstance(formatted, bytes):
+                sys.stdout.buffer.write(formatted)
+                sys.stdout.flush()
+            else:
+                print(formatted)
             return True
 
         # Create output directory if it doesn't exist
@@ -317,8 +351,11 @@ def process_url(
         filepath = os.path.join(output_dir, filename)
 
         # Save
-        with open(filepath, "w", encoding="utf-8") as f:
-            f.write(formatted)
+        if isinstance(formatted, bytes):
+            Path(filepath).write_bytes(formatted)
+        else:
+            with open(filepath, "w", encoding="utf-8") as f:
+                f.write(formatted)
 
         if verbose:
             print_status(f"Summary saved to: {filepath}", "SUCCESS", verbose)
@@ -330,6 +367,29 @@ def process_url(
     except Exception as e:
         print_status(f"Error: {str(e)}", "ERROR", verbose)
         return False
+
+
+def print_saved_summaries(files: List[str], output: Optional[str] = None) -> int:
+    """Write a PDF for each saved Markdown summary; returns the exit code."""
+    if output and len(files) > 1:
+        print_status("--output works with one input file only", "ERROR", True)
+        return 1
+    if not pdf_available():
+        print_status(INSTALL_HINT, "ERROR", True)
+        return 1
+    failures = 0
+    for name in files:
+        source_path = Path(name)
+        target = Path(output) if output else source_path.with_suffix(".pdf")
+        try:
+            body, source, generated_at = parse_saved_summary(source_path.read_text(encoding="utf-8"))
+            target.write_bytes(render_pdf(body, source=source, generated_at=generated_at))
+        except (OSError, UnicodeDecodeError, PdfExportError) as exc:
+            print_status(f"{name}: {exc}", "ERROR", True)
+            failures += 1
+            continue
+        print_status(f"Saved {target}", "SUCCESS", True)
+    return 1 if failures else 0
 
 
 def cli():
@@ -355,6 +415,9 @@ def cli():
         from .telegram_bot import run_from_args
 
         sys.exit(run_from_args(args))
+
+    if args.command == "pdf":
+        sys.exit(print_saved_summaries(args.files, args.output))
 
     # Handle --init-config
     if args.init_config:
@@ -433,6 +496,19 @@ def cli():
     if not args.source:
         print_status("--source is required", "ERROR", True)
         sys.exit(1)
+
+    # Checked before summarizing, so no API calls are spent on an impossible output.
+    if args.output_format == "pdf":
+        if not pdf_available():
+            print_status(INSTALL_HINT, "ERROR", True)
+            sys.exit(1)
+        if args.no_save and sys.stdout.isatty():
+            print_status(
+                "Refusing to write a PDF to the terminal: drop --no-save or redirect stdout to a file",
+                "ERROR",
+                True,
+            )
+            sys.exit(1)
 
     try:
         speed = float(merged.get("speed", 1.0))

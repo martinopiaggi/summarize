@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from ..config_file import merge_configs
 from ..exceptions import ConfigurationError, SummarizerError
+from ..pdf import PdfExportError
 from ..prompts import get_available_prompts
 from ..runtime_env import normalize_config_key
 from ..transcript_cache import get_cached_transcript
@@ -17,7 +18,16 @@ from . import config_admin, ui
 from .api import TelegramAPI, TelegramError
 from .config_admin import MAX_CONFIG_BYTES
 from .formatting import escape_html as esc
-from .jobs import MAX_QUEUED_PER_USER, Job, JobQueue, JobRunner, ResultStore, summary_file, too_big_message
+from .jobs import (
+    MAX_QUEUED_PER_USER,
+    Job,
+    JobQueue,
+    JobRunner,
+    ResultStore,
+    pdf_file,
+    summary_file,
+    too_big_message,
+)
 from .options import BotOptions, ensure_private_dir
 from .runtime import effective_config, load_file_config, providers_of
 from .sender import MessageSender
@@ -760,6 +770,13 @@ class SummarizeBot:
         thread_id = _thread_id(message)
         if action == "md":
             name, data = summary_file(result)
+            self.sender.send_document(chat_id, name, data, reply_to=message_id, thread_id=thread_id)
+            return None
+        if action == "pdf":
+            try:
+                name, data = pdf_file(result)
+            except PdfExportError as exc:
+                return f"No PDF: {exc}"[:190]
             self.sender.send_document(chat_id, name, data, reply_to=message_id, thread_id=thread_id)
             return None
         if action == "tx":

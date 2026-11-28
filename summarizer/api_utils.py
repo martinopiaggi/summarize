@@ -113,7 +113,7 @@ Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
 
 def get_file_extension(format_type: str) -> str:
     """Get file extension for output format."""
-    extensions = {"markdown": ".md", "json": ".json", "html": ".html"}
+    extensions = {"markdown": ".md", "json": ".json", "html": ".html", "pdf": ".pdf"}
     return extensions.get(format_type, ".md")
 
 

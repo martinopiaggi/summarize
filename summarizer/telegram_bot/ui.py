@@ -5,7 +5,7 @@ Markdown messages. Callback data stays under Telegram's 64-byte limit:
 
     set:open:<field>  set:val:<field>:<i>  set:tog:<field>  set:reset|home|close
     cfg:open:<field>  cfg:val:<field>:<i>  cfg:dl|home|close
-    res:<result>:md|tx|rs|back  res:<result>:rs:<i>
+    res:<result>:md|tx|pdf|rs|back  res:<result>:rs:<i>
     up:<token>:ok|no
 """
 
@@ -104,7 +104,8 @@ def help_text(is_admin: bool, in_group: bool, username: str = "", reads_all: boo
         "• Text files (.txt, .srt, .vtt, .md…) and long pasted text",
         "",
         "Under each summary: <b>Markdown</b> sends the .md file, <b>Transcript</b> the "
-        "transcript, <b>Restyle</b> redoes it in another style (fast: the transcript is cached).",
+        "transcript, <b>Restyle</b> redoes it in another style (fast: the transcript is cached), "
+        "<b>Print PDF</b> a printable PDF.",
         "",
         "<b>Commands</b>",
         "/settings – provider, style and languages for this chat",
@@ -270,11 +271,14 @@ def picker_keyboard(prefix: str, choices: List[Choice], current: Any, back: str)
 
 def result_keyboard(result_id: str) -> Dict[str, Any]:
     return keyboard(
-        [[
-            button("📄 Markdown", f"res:{result_id}:md"),
-            button("📝 Transcript", f"res:{result_id}:tx"),
-            button("🎨 Restyle", f"res:{result_id}:rs"),
-        ]]
+        [
+            [
+                button("📄 Markdown", f"res:{result_id}:md"),
+                button("📝 Transcript", f"res:{result_id}:tx"),
+                button("🎨 Restyle", f"res:{result_id}:rs"),
+            ],
+            [button("🖨 Print PDF", f"res:{result_id}:pdf")],
+        ]
     )
 
 

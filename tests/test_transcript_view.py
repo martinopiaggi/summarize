@@ -106,6 +106,10 @@ _run_and_store("https://example.test/video", "Video", "Video URL", False, sideba
     assert app.session_state.current_summary == "new summary"
     assert app.session_state.current_transcript == "complete cached transcript"
     assert app.session_state.history[0]["transcript"] == "complete cached transcript"
+    # What the PDF header shows travels with the result, for history too.
+    meta = {"source": "Video", "style": "Questions and answers", "model": None}
+    assert app.session_state.current_meta == meta
+    assert app.session_state.history[0]["meta"] == meta
 
 
 def test_history_does_not_show_unrelated_current_transcript():
@@ -117,7 +121,9 @@ def test_history_does_not_show_unrelated_current_transcript():
     ) as copy:
         app.run()
     assert not app.exception
-    assert [call.kwargs["data"] for call in download.call_args_list] == ["old summary"]
+    downloads = {call.kwargs["key"]: call.kwargs["data"] for call in download.call_args_list}
+    assert set(downloads) == {"download_summary", "print_summary"}
+    assert downloads["download_summary"] == "old summary"
     copy.assert_called_once_with("old summary", "system", key="copy_summary")
     assert any("No cached transcript" in info.value for info in app.info)
     assert not app.tabs[1].button
@@ -134,5 +140,41 @@ def test_history_uses_its_own_transcript():
     ) as copy:
         app.run()
     assert not app.exception
-    assert download.call_args.kwargs["data"] == "old transcript"
+    downloads = {call.kwargs["key"]: call.kwargs["data"] for call in download.call_args_list}
+    assert downloads["download_transcript"] == "old transcript"
     copy.assert_any_call("old transcript", "system", key="copy_transcript")
+
+
+def test_print_pdf_lays_out_each_tab_only_when_clicked():
+    app = _result_app()
+    app.session_state.current_meta = {"source": "https://youtu.be/abc", "style": "Summarization", "model": "m"}
+    with patch("webapp.ui.st.download_button") as download, patch(
+        "webapp.ui.pdf_available", return_value=True
+    ), patch("webapp.ui.render_pdf", return_value=b"%PDF-fake") as render:
+        app.run()
+        assert not app.exception
+        buttons = {call.kwargs["key"]: call for call in download.call_args_list}
+        summary_pdf = buttons["print_summary"]
+        assert summary_pdf.args[0] == "Print PDF"
+        assert summary_pdf.kwargs["mime"] == "application/pdf"
+        assert summary_pdf.kwargs["file_name"].endswith(".pdf")
+        assert summary_pdf.kwargs["on_click"] == "ignore" and not summary_pdf.kwargs["disabled"]
+        render.assert_not_called()  # nothing is laid out before a click
+
+        assert summary_pdf.kwargs["data"]() == b"%PDF-fake"
+        render.assert_called_once_with(
+            "Summary text", kind="summary", source="https://youtu.be/abc", style="Summarization", model="m"
+        )
+        buttons["print_transcript"].kwargs["data"]()
+        render.assert_called_with("00:00:00 cached transcript", kind="transcript", source="https://youtu.be/abc")
+
+
+def test_print_pdf_is_disabled_with_the_install_hint_without_the_extra():
+    from summarizer.pdf import INSTALL_HINT
+
+    app = _result_app()
+    with patch("webapp.ui.st.download_button") as download, patch("webapp.ui.pdf_available", return_value=False):
+        app.run()
+    assert not app.exception
+    print_button = next(call for call in download.call_args_list if call.kwargs["key"] == "print_summary")
+    assert print_button.kwargs["disabled"] and print_button.kwargs["help"] == INSTALL_HINT

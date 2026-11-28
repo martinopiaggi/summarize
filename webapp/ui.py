@@ -17,6 +17,7 @@ import streamlit as st
 import yaml
 
 from summarizer.downloaders import is_youtube_url
+from summarizer.pdf import INSTALL_HINT, pdf_available, render_pdf
 from summarizer.prompts import get_available_prompts
 from summarizer.jev import JEV_DEFAULTS, enabled, supports_systemone
 from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS, SIDECARS
@@ -443,7 +444,13 @@ def _store_job_result(job, status_ctx):
         st.session_state.current_transcript = _lookup_cached_transcript(
             context["source"], context["source_type"], sidebar, context["force_download"]
         )
+        st.session_state.current_meta = {
+            "source": context["display_name"],
+            "style": sidebar["prompt_type"],
+            "model": (sidebar.get("provider_config") or {}).get("model"),
+        }
         st.session_state.history[0]["transcript"] = st.session_state.current_transcript
+        st.session_state.history[0]["meta"] = st.session_state.current_meta
         st.session_state.show_history_item = None
         if defaults.get("keep_history"):
             save_summary_to_disk(
@@ -636,7 +643,29 @@ def _lookup_cached_transcript(source, source_type, sidebar, force_download):
     return transcript
 
 
-def _render_result_actions(content, view):
+def _print_pdf_button(content, file_type, meta):
+    """Download a printable PDF, laid out only when clicked."""
+    available = pdf_available()
+    if file_type == "transcript":
+        meta = {"source": meta.get("source")}
+
+    def _layout():
+        return render_pdf(content, kind=file_type, **meta)
+
+    st.download_button(
+        "Print PDF",
+        data=_layout if available else b"",
+        file_name=f"{file_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
+        mime="application/pdf",
+        on_click="ignore",
+        disabled=not available,
+        help=None if available else INSTALL_HINT,
+        use_container_width=True,
+        key=f"print_{file_type}",
+    )
+
+
+def _render_result_actions(content, view, meta=None):
     content_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
     published = st.session_state.tinypaste_results.get(view)
     if published is None or published["hash"] != content_hash:
@@ -646,7 +675,7 @@ def _render_result_actions(content, view):
     file_type = "summary" if view == "OUTPUT" else "transcript"
     extension = "md" if view == "OUTPUT" else "txt"
     mime = "text/markdown" if view == "OUTPUT" else "text/plain"
-    col_dl, col_copy, col_publish = st.columns([1, 1, 1.35])
+    col_dl, col_pdf, col_copy, col_publish = st.columns([1, 1, 1.3, 1])
     with col_dl:
         st.download_button(
             "Download",
@@ -656,6 +685,8 @@ def _render_result_actions(content, view):
             use_container_width=True,
             key=f"download_{file_type}",
         )
+    with col_pdf:
+        _print_pdf_button(content, file_type, meta or {})
     with col_copy:
         copy_to_clipboard(content, st.session_state.theme, key=f"copy_{file_type}")
     with col_publish:
@@ -681,6 +712,7 @@ def _render_result_actions(content, view):
 def _render_summary_panel():
     display_summary = None
     display_transcript = None
+    display_meta = {}
     if st.session_state.show_history_item is not None:
         idx = st.session_state.show_history_item
         if idx < len(st.session_state.history):
@@ -688,12 +720,18 @@ def _render_summary_panel():
             st.info(f"Viewing: {item['source']}")
             display_summary = item["summary"]
             display_transcript = item.get("transcript")
+            # Summaries restored from disk carry no meta: fall back to what they have.
+            display_meta = item.get("meta") or {
+                "source": item.get("source"),
+                "style": item.get("prompt_type") or None,
+            }
             if st.button("Close"):
                 st.session_state.show_history_item = None
                 st.rerun()
     elif st.session_state.current_summary:
         display_summary = st.session_state.current_summary
         display_transcript = st.session_state.current_transcript
+        display_meta = st.session_state.get("current_meta") or {}
 
     if not display_summary:
         return
@@ -701,11 +739,11 @@ def _render_summary_panel():
     st.divider()
     output_tab, transcript_tab = st.tabs(["Summary", "Transcript"])
     with output_tab:
-        _render_result_actions(display_summary, "OUTPUT")
+        _render_result_actions(display_summary, "OUTPUT", display_meta)
         render_summary_with_mermaid(display_summary)
     with transcript_tab:
         if display_transcript:
-            _render_result_actions(display_transcript, "TRANSCRIPT")
+            _render_result_actions(display_transcript, "TRANSCRIPT", display_meta)
             st.text_area(
                 "Transcript", display_transcript, height=420, label_visibility="collapsed"
             )

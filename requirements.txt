@@ -1,5 +1,6 @@
-# Install summarizer package (includes all core deps from setup.py)
--e .
+# Install summarizer package (includes all core deps from setup.py),
+# with the pdf extra for the Print PDF button
+-e .[pdf]
 
-# Streamlit web app (not needed for CLI usage)
-streamlit>=1.32.0
+# Streamlit web app (not needed for CLI usage); 1.52 builds Print PDF only on click
+streamlit>=1.52.0

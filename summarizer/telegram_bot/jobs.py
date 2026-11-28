@@ -21,6 +21,7 @@ from typing import Any, Callable, Deque, Dict, List, Optional
 
 from ..api_utils import format_output, get_file_extension
 from ..exceptions import SummarizerError
+from ..pdf import render_pdf
 from ..progress import clear_progress_callback, set_progress_callback
 from ..transcript_cache import cache_info, clear_cache, get_cached_transcript
 from .api import TelegramAPI, TelegramError
@@ -251,6 +252,17 @@ def summary_file(result: Result) -> tuple:
         {"prompt_type": result.prompt_type, "model": result.config.get("model", "")},
     )
     return f"{_slug(result.job.source)}_{datetime.now():%Y%m%d_%H%M%S}.md", data.encode("utf-8")
+
+
+def pdf_file(result: Result) -> tuple:
+    """(file name, bytes) of a summary as a printable PDF; raises PdfExportError."""
+    data = render_pdf(
+        result.summary,
+        source=result.job.source.label,
+        style=result.prompt_type,
+        model=result.config.get("model"),
+    )
+    return f"{_slug(result.job.source)}_{datetime.now():%Y%m%d_%H%M%S}.pdf", data
 
 
 def _slug(source: Source) -> str:

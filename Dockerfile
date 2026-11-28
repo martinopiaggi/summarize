@@ -8,8 +8,9 @@ LABEL org.opencontainers.image.licenses="MIT"
 
 # Install system dependencies
 # ffmpeg: required for audio/video processing (handlers.py, transcription.py)
+# fonts-noto-color-emoji: emoji in printed PDFs (Typst embeds the text fonts itself)
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg curl \
+    && apt-get install -y --no-install-recommends ffmpeg curl fonts-noto-color-emoji \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -17,9 +18,9 @@ WORKDIR /app
 # Copy dependency definition first for better layer caching
 COPY pyproject.toml setup.py README.md ./
 
-# Install Python dependencies (non-editable install)
+# Install Python dependencies (non-editable install); the pdf extra powers Print PDF
 COPY summarizer/ summarizer/
-RUN pip install --no-cache-dir . "streamlit>=1.32.0"
+RUN pip install --no-cache-dir ".[pdf]" "streamlit>=1.52.0"
 
 # Copy application files
 COPY app.py .

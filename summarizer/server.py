@@ -4,12 +4,13 @@ Exposes all CLI functionality via a REST API. Auto-generated docs at /docs.
 """
 
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 try:
@@ -38,6 +39,7 @@ from summarizer.api_utils import (
     DEFAULT_MAX_UPLOAD_MB,
     redact_config_response,
 )
+from summarizer.pdf import INSTALL_HINT, PdfExportError, parse_saved_summary, pdf_available, render_pdf
 from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS
 
 
@@ -177,6 +179,19 @@ class BatchResponse(BaseModel):
     overall_processing_time_seconds: float
 
 
+class PdfRequest(BaseModel):
+    markdown: str = Field(
+        ...,
+        min_length=1,
+        max_length=2_000_000,
+        description="Summary Markdown, e.g. the summary field of /summarize (a saved summary's header is understood too)",
+    )
+    title: Optional[str] = Field(None, max_length=300, description="Title; default: the summary's own, else the source")
+    source: Optional[str] = Field(None, max_length=2000, description="Source URL or file name shown under the title")
+    prompt_type: Optional[str] = Field(None, max_length=200, description="Summary style shown above the title")
+    model: Optional[str] = Field(None, max_length=200, description="Model shown under the title")
+
+
 class ProviderInfo(BaseModel):
     name: str
     base_url: Optional[str] = None
@@ -264,6 +279,14 @@ def _build_runtime_config_from_request(
         verbose=req.verbose,
         force_download=req.force_download,
     )
+
+
+def _pdf_filename(source: Optional[str]) -> str:
+    """An ASCII name for Content-Disposition, e.g. watch_20260101_120000.pdf."""
+    stem = (source or "").split("?")[0].rstrip("/\\")
+    stem = re.split(r"[\\/]", stem)[-1].rsplit(".", 1)[0] if stem else ""
+    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", stem).strip("_")[:60] or "summary"
+    return f"{stem}_{time.strftime('%Y%m%d_%H%M%S')}.pdf"
 
 
 def _error_response(
@@ -521,6 +544,40 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
                     os.unlink(tmp_path)
                 except OSError:
                     pass
+
+    @application.post(
+        "/pdf",
+        summary="Print a summary as PDF",
+        response_class=Response,
+        responses={
+            200: {"content": {"application/pdf": {}}, "description": "The printable PDF"},
+            500: {"description": "Typst could not lay out the document"},
+            501: {"description": "The pdf extra is not installed on the server"},
+        },
+    )
+    async def pdf(req: PdfRequest) -> Response:
+        """Lay out a summary as a printable PDF (needs the pdf extra on the server)."""
+        if not pdf_available():
+            raise HTTPException(status_code=501, detail=INSTALL_HINT)
+        body, saved_source, generated_at = parse_saved_summary(req.markdown)
+        source = req.source or saved_source
+        try:
+            data = await run_in_threadpool(
+                render_pdf,
+                body,
+                title=req.title,
+                source=source,
+                style=req.prompt_type,
+                model=req.model,
+                generated_at=generated_at,
+            )
+        except PdfExportError as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+        return Response(
+            content=data,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{_pdf_filename(source)}"'},
+        )
 
     @application.post("/summarize/batch", response_model=BatchResponse)
     async def summarize_batch(req: BatchRequest) -> BatchResponse:

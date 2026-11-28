@@ -1,0 +1,299 @@
+"""Printable PDFs: Markdown → Typst conversion, rendering, CLI and HTTP API."""
+
+import base64
+import json
+import sys
+import zlib
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+import summarizer.pdf as pdf_module
+from summarizer.pdf import INSTALL_HINT, PdfExportError, parse_saved_summary
+
+needs_typst = pytest.mark.skipif(not pdf_module.pdf_available(), reason="pdf extra not installed")
+
+
+@pytest.fixture
+def markup():
+    """The Markdown converter, which needs markdown-it-py from the pdf extra."""
+    return pytest.importorskip("summarizer.pdf.markup")
+
+# Typst syntax a summary might contain, by accident or by prompt injection.
+HOSTILE = (
+    '#read("secret.txt") $x^2$ @ref <label> // not a comment /* nor this */ '
+    '] [ \\ #import "@preview/x:1.0.0": * ")#read("secret.txt")#(" `#eval("1")`'
+)
+
+RICH = """00:00:00 - https://www.youtube.com/watch?v=abc&t=0
+
+**TITLE**
+Inside the "Monkey" Mind
+
+**IDEAS**
+- A *point* with **bold** and https://example.com/a_(b).
+  - nested
+- two
+
+3. three
+4. four
+
+| Metric | Value |
+|:-------|------:|
+| weeks | 4,680 |
+
+> A quote.
+
+```python
+print("hi")
+```
+
+```mermaid
+graph LR
+  A --> B
+```
+
+---
+
+Text with `code`, [a link](https://example.com), ~~strike~~, 你好, مرحبا, 🐒 and <br> a break.
+"""
+
+
+# ── conversion ───────────────────────────────────────────────────────────────
+
+
+def test_string_literals_escape_everything_typst_could_read_as_syntax(markup):
+    assert markup.string('a"b\\c\nd\te\x1b') == '"a\\"b\\\\c\\nd\\te\\u{1b}"'
+    assert markup.typst_value({"label": "x", "url": None}) == '(label: "x", url: none)'
+    assert markup.typst_value(["a"]) == '("a", )'
+    assert markup.typst_value([]) == "()" and markup.typst_value({}) == "(:)"
+    with pytest.raises(ValueError):
+        markup.typst_value({"bad key": 1})
+
+
+def test_structure_becomes_typst_elements(markup):
+    title, body = markup.summary_to_typst(RICH)
+    assert title == 'Inside the "Monkey" Mind'
+    assert "#chunk(" not in body  # a lone chunk header says nothing
+    assert '#block(sticky: true)[#strong[#"IDEAS"]]' in body
+    assert "#list(tight: true, " in body and "#enum(tight: true, start: 3, " in body
+    assert '#link("https://example.com/a_(b)")#"."' in body  # sentence period left out
+    assert "align: (left, right,)" in body and "table.header(" in body
+    assert '#quote(block: true)[#"A quote."]' in body
+    assert '#raw(block: true, lang: "python", "print(\\"hi\\")")' in body
+    assert "#mermaid(" in body and "#line(length: 100%)" in body
+    assert '#raw("code")' in body and '#strike[#"strike"]' in body
+    assert body.count("#linebreak()") >= 1  # <br> and single newlines break lines
+
+
+def test_straight_quotes_become_smart_quotes(markup):
+    _, body = markup.summary_to_typst("He said \"hi\" and it's fine.")
+    assert body == '#"He said "#smartquote()#"hi"#smartquote()#" and it"#smartquote(double: false)#"s fine."'
+
+
+def test_titles_come_only_from_unambiguous_openings(markup):
+    title_of = lambda text: markup.summary_to_typst(text)[0]  # noqa: E731
+    assert title_of("# Heading\n\nBody") == "Heading"
+    assert title_of("**TITLE**\n\nOn the next paragraph\n\nBody") == "On the next paragraph"
+    assert title_of("**Title:** Same line\n\nBody") == "Same line"
+    assert title_of("**A bold opening line**\n\nBody") == "A bold opening line"
+    assert title_of("**What is a question?**\n\nAn answer.") is None  # Q&A style
+    assert title_of("## A section\n\nBody") is None
+    long_line = "word " * 40
+    title, body = markup.summary_to_typst(f"**TITLE**\n\n{long_line}")
+    assert title is None and "TITLE" in body and long_line.strip() in body  # nothing dropped
+    two_parts = "00:00:00 - https://youtu.be/x&t=0\n\n# One\n\n00:10:00 - https://youtu.be/x&t=600\n\n# Two"
+    title, body = markup.summary_to_typst(two_parts)
+    assert title is None and body.count("#chunk(") == 2
+    assert '"https://youtu.be/x?t=600"' in body  # the pipeline's "&t=" on a query-less URL
+
+
+def test_chunk_headers_are_only_top_level_timestamps(markup):
+    _, body = markup.summary_to_typst("Intro\n\n- 00:12:00\n- item\n\n> 00:13:00")
+    assert "#chunk(" not in body and '#"00:12:00"' in body
+
+
+def test_only_web_links_are_clickable(markup):
+    _, body = markup.summary_to_typst("[a](file:///etc/passwd) [b](javascript:alert(1)) [c](https://ok.example)")
+    assert body.count("#link(") == 1 and '#link("https://ok.example")' in body
+
+
+def test_mermaid_link_draws_the_same_diagram_on_mermaid_live(markup):
+    code = "graph TD\n  A[Start] --> B[End]"
+    _, body = markup.summary_to_typst(f"```mermaid\n{code}\n```")
+    url = body.split('url: "')[1].split('"')[0]
+    assert url.startswith("https://mermaid.live/view#pako:")
+    packed = url.split("pako:")[1]
+    state = json.loads(zlib.decompress(base64.urlsafe_b64decode(packed + "=" * (-len(packed) % 4))))
+    assert state == {"code": code, "mermaid": "{}"}
+
+
+def test_transcript_lines_keep_their_timestamps_apart(markup):
+    body = markup.transcript_to_typst("00:00:01 Hello there\n\nno stamp\n")
+    assert body == '#stamp("00:00:01")#"Hello there"\n\n#"no stamp"'
+
+
+def test_document_header_shows_source_style_and_model(markup):
+    doc = pdf_module.typst_document(
+        "Body",
+        source="https://www.youtube.com/watch?v=abc",
+        style="Distill Wisdom",
+        model="openai/gpt-oss-120b",
+        generated_at=datetime(2026, 1, 2, 3, 4),
+    )
+    header = doc.rsplit("#show: summary-doc.with(", 1)[1].split("\n")[0]
+    # No title of its own: the source becomes the title and links to the video.
+    assert '[#"youtube.com/watch?v=abc"]' in header
+    assert 'title-url: "https://www.youtube.com/watch?v=abc"' in header
+    assert 'kicker: "Distill Wisdom"' in header and '"2026-01-02 03:04"' in header
+    assert '"openai/gpt-oss-120b"' in header
+    with pytest.raises(ValueError):
+        pdf_module.typst_document("x", kind="poster")
+
+
+def test_saved_summary_header_is_split_off():
+    body, source, when = parse_saved_summary(
+        "# Summary for: https://youtu.be/abc\r\n\r\nGenerated on: 2026-01-02 03:04:05\r\n\r\nThe summary"
+    )
+    assert (body, source, when) == ("The summary", "https://youtu.be/abc", datetime(2026, 1, 2, 3, 4, 5))
+    assert parse_saved_summary("# A title\n\ntext") == ("# A title\n\ntext", None, None)
+
+
+# ── rendering ────────────────────────────────────────────────────────────────
+
+
+@needs_typst
+def test_rich_summary_and_transcript_render():
+    pdf = pdf_module.render_pdf(RICH, source="https://youtu.be/abc", style="Distill Wisdom", model="m")
+    assert pdf.startswith(b"%PDF-")
+    transcript = pdf_module.render_pdf("00:00:01 Hello\n00:00:05 World", kind="transcript", source="clip.mp4")
+    assert transcript.startswith(b"%PDF-")
+
+
+@needs_typst
+def test_summary_text_cannot_run_typst_code(tmp_path, monkeypatch):
+    # Were the text evaluated, Typst would fail to read the file (the root is an
+    # empty temporary folder) or choke on the unbalanced brackets.
+    (tmp_path / "secret.txt").write_text("TOP SECRET", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    for text in (HOSTILE, f"# {HOSTILE}\n\n- {HOSTILE}\n\n| {HOSTILE} |\n|---|\n| x |"):
+        pdf = pdf_module.render_pdf(text, title=HOSTILE, source=HOSTILE, style=HOSTILE, model=HOSTILE)
+        assert pdf.startswith(b"%PDF-") and b"TOP SECRET" not in pdf
+
+
+@needs_typst
+def test_pdf_title_metadata_uses_the_summary_title():
+    pdf = pdf_module.render_pdf("# Main title\n\n## Part one\n\nText", source="https://youtu.be/abc")
+    assert b"Main title" in pdf and b"/Outlines" in pdf  # heading bookmarks
+
+
+def test_missing_extra_is_reported_with_the_install_command(monkeypatch):
+    monkeypatch.setattr(pdf_module, "pdf_available", lambda: False)
+    with pytest.raises(PdfExportError, match="pdf extra"):
+        pdf_module.render_pdf("x")
+
+
+# ── CLI ──────────────────────────────────────────────────────────────────────
+
+
+def _run_cli(monkeypatch, *argv):
+    from summarizer.__main__ import cli
+
+    monkeypatch.setattr(sys, "argv", ["summarizer", *argv])
+    cli()
+
+
+def _summarize_args(tmp_path, *extra):
+    return (
+        "--no-config", "--base-url", "https://llm.example/v1", "--model", "m",
+        "--source", "https://youtu.be/abc", "--output-dir", str(tmp_path), *extra,
+    )
+
+
+@needs_typst
+def test_cli_saves_a_pdf_summary(tmp_path, monkeypatch):
+    with patch("summarizer.__main__.main", return_value="# Title\n\nBody") as core:
+        _run_cli(monkeypatch, *_summarize_args(tmp_path, "-f", "pdf"))
+    core.assert_called_once()
+    [saved] = tmp_path.glob("abc_*.pdf")
+    assert saved.read_bytes().startswith(b"%PDF-")
+
+
+def test_cli_refuses_pdf_before_summarizing_without_the_extra(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr("summarizer.__main__.pdf_available", lambda: False)
+    with patch("summarizer.__main__.main") as core, pytest.raises(SystemExit) as exit_info:
+        _run_cli(monkeypatch, *_summarize_args(tmp_path, "-f", "pdf"))
+    assert exit_info.value.code == 1 and not core.called
+    assert INSTALL_HINT in capsys.readouterr().out
+
+
+def test_cli_keeps_the_summary_as_markdown_when_layout_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr("summarizer.__main__.pdf_available", lambda: True)
+    with patch("summarizer.__main__.main", return_value="Body"), patch(
+        "summarizer.__main__.render_pdf", side_effect=PdfExportError("boom")
+    ):
+        _run_cli(monkeypatch, *_summarize_args(tmp_path, "-f", "pdf"))
+    [saved] = tmp_path.glob("abc_*.md")
+    assert saved.read_text(encoding="utf-8").endswith("Body")
+
+
+@needs_typst
+def test_cli_pdf_subcommand_prints_saved_summaries(tmp_path, monkeypatch):
+    saved = tmp_path / "watch_20260101_120000.md"
+    saved.write_text("# Summary for: https://youtu.be/abc\n\nGenerated on: 2026-01-01 12:00:00\n\nBody", encoding="utf-8")
+    with pytest.raises(SystemExit) as exit_info:
+        _run_cli(monkeypatch, "pdf", str(saved))
+    assert exit_info.value.code == 0
+    assert saved.with_suffix(".pdf").read_bytes().startswith(b"%PDF-")
+
+    with pytest.raises(SystemExit) as exit_info:
+        _run_cli(monkeypatch, "pdf", str(saved), str(tmp_path / "missing.md"))
+    assert exit_info.value.code == 1  # one file failed, the other was still printed
+
+
+def test_cli_pdf_subcommand_output_needs_a_single_input(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit) as exit_info:
+        _run_cli(monkeypatch, "pdf", "a.md", "b.md", "-o", str(tmp_path / "x.pdf"))
+    assert exit_info.value.code == 1
+
+
+# ── HTTP API ─────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def client():
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+    from summarizer.server import app
+
+    return TestClient(app)
+
+
+@needs_typst
+def test_api_returns_a_pdf_named_after_the_source(client):
+    response = client.post(
+        "/pdf",
+        json={
+            "markdown": "# Summary for: https://www.youtube.com/watch?v=abc\n\nGenerated on: 2026-01-01 12:00:00\n\nBody",
+            "prompt_type": "Summarization",
+            "model": "m",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"].startswith('attachment; filename="watch_')
+    assert response.content.startswith(b"%PDF-")
+
+
+def test_api_pdf_errors(client):
+    assert client.post("/pdf", json={"markdown": ""}).status_code == 422
+    with patch("summarizer.server.pdf_available", return_value=False):
+        response = client.post("/pdf", json={"markdown": "x"})
+    assert response.status_code == 501 and response.json()["detail"] == INSTALL_HINT
+    with patch("summarizer.server.pdf_available", return_value=True), patch(
+        "summarizer.server.render_pdf", side_effect=PdfExportError("Could not lay out the PDF: oops")
+    ):
+        response = client.post("/pdf", json={"markdown": "x"})
+    assert response.status_code == 500 and "oops" in response.json()["detail"]

@@ -9,6 +9,7 @@ import {
   Icon,
   LaunchProps,
 } from "@raycast/api";
+import { PrintableSummary, saveSummaryPdf } from "./pdf";
 
 interface Preferences {
   apiEndpoint: string;
@@ -60,14 +61,14 @@ function normalizeForRaycast(text: string): string {
 export default function SummarizeCommand(props: LaunchProps<{ arguments: Arguments }>) {
   const [markdown, setMarkdown] = useState<string>("");
   const [result, setResult] = useState<SummarizeResponse | null>(null);
+  const [printable, setPrintable] = useState<PrintableSummary | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const preferences = getPreferenceValues<Preferences>();
+  const endpoint = (preferences.apiEndpoint || "http://localhost:8000").replace(/\/$/, "");
 
   useEffect(() => {
     async function run() {
       try {
-        const preferences = getPreferenceValues<Preferences>();
-        const endpoint = (preferences.apiEndpoint || "http://localhost:8000").replace(/\/$/, "");
-
         const urlArg = props.arguments?.url?.trim();
         if (!urlArg) {
           setMarkdown("# No URL provided\n\nType or paste a video URL when running this command.");
@@ -128,6 +129,7 @@ export default function SummarizeCommand(props: LaunchProps<{ arguments: Argumen
         const cleaned = normalizeForRaycast(rawSummary);
 
         setResult(data);
+        setPrintable({ markdown: rawSummary, source: data.source, model: data.model, prompt_type: data.prompt_type });
         setMarkdown(cleaned);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
@@ -159,6 +161,14 @@ export default function SummarizeCommand(props: LaunchProps<{ arguments: Argumen
         <ActionPanel>
           <Action.CopyToClipboard title="Copy Summary" content={markdown} icon={Icon.Clipboard} />
           <Action.Paste title="Paste Summary" content={markdown} icon={Icon.Text} />
+          {printable ? (
+            <Action
+              title="Save as PDF"
+              icon={Icon.Print}
+              shortcut={{ macOS: { modifiers: ["cmd"], key: "p" }, Windows: { modifiers: ["ctrl"], key: "p" } }}
+              onAction={() => saveSummaryPdf(endpoint, printable)}
+            />
+          ) : null}
         </ActionPanel>
       }
     />

@@ -792,3 +792,36 @@ def test_setup_turns_a_rejected_token_into_a_configuration_error(tmp_path, confi
     api.failures["getMe"] = TelegramError("Unauthorized", 401)
     with pytest.raises(ConfigurationError, match="rejected the bot token"):
         SummarizeBot(options, api=api, core_main=FakeCore()).setup()
+
+
+def test_print_pdf_button_sends_the_summary_as_a_pdf(tmp_path, config_path, monkeypatch):
+    from summarizer.pdf import INSTALL_HINT, PdfExportError
+
+    bot, api = make_bot(tmp_path, config_path)
+    bot.handle_update({"update_id": 1, "message": message("https://youtu.be/dQw4w9WgXcQ", message_id=7)})
+    bot.queue.run_pending()
+    keyboard = api.sent("sendRichMessage")[-1]["reply_markup"]["inline_keyboard"]
+    assert [b["text"] for b in keyboard[1]] == ["🖨 Print PDF"]  # its own row under the others
+
+    rendered = []
+
+    def fake_render(summary, **meta):
+        rendered.append((summary, meta))
+        return b"%PDF-fake"
+
+    monkeypatch.setattr("summarizer.telegram_bot.jobs.render_pdf", fake_render)
+    bot.handle_update({"update_id": 2, **callback(keyboard[1][0]["callback_data"])})
+    name, data = [files["document"] for method, _, files in api.calls if method == "sendDocument"][-1]
+    assert name.endswith(".pdf") and data == b"%PDF-fake"
+    assert rendered == [(
+        FakeCore().summary,
+        {"source": "https://youtu.be/dQw4w9WgXcQ", "style": "Questions and answers", "model": "openai/gpt-oss-120b"},
+    )]
+
+    def missing_extra(summary, **meta):
+        raise PdfExportError(INSTALL_HINT)
+
+    monkeypatch.setattr("summarizer.telegram_bot.jobs.render_pdf", missing_extra)
+    bot.handle_update({"update_id": 3, **callback(keyboard[1][0]["callback_data"])})
+    assert api.sent("answerCallbackQuery")[-1]["text"] == f"No PDF: {INSTALL_HINT}"
+    assert len(api.sent("sendDocument")) == 1
