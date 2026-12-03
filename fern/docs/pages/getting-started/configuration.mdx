@@ -94,6 +94,10 @@ defaults:
   visual-compression: off
   visual-chunk-seconds: auto
   visual-chunk-overlap-seconds: 0
+
+pdf:  # optional: paper, margins and fonts of printed PDFs
+  paper: a4
+  font-size: 10.5pt
 ```
 
 <AccordionGroup>
@@ -106,6 +110,7 @@ defaults:
     - `sidecar: transcriptfetch` fetches transcripts of video URLs from an external service, either as a `fallback` or `first`. See [Transcript Sidecar](../integrations/transcript-sidecar).
     - `use-jev-prefiltering: true` selects transcript passages before summarization. See [JEV Prefiltering](../features/jev-prefiltering).
     - `visual-input-mode: url` on a provider sends YouTube URLs directly to the model without downloading (see [Visual Mode](../features/visual-mode)).
+    - `pdf:` sets the paper, margins, fonts and sizes of printed PDFs in every interface. See [Print to PDF](../features/print-to-pdf#page-layout).
     - Docker: use `summarizer.docker.yaml` or set `SUMMARIZER_KEEP_HISTORY` / `SUMMARIZER_CACHE_PERSIST` when a YAML key is omitted.
   </Accordion>
 </AccordionGroup>

@@ -556,7 +556,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         },
     )
     async def pdf(req: PdfRequest) -> Response:
-        """Lay out a summary as a printable PDF (needs the pdf extra on the server)."""
+        """Lay out a summary as a printable PDF, in the layout set by the pdf: block of summarizer.yaml."""
         if not pdf_available():
             raise HTTPException(status_code=501, detail=INSTALL_HINT)
         body, saved_source, generated_at = parse_saved_summary(req.markdown)
@@ -570,8 +570,9 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
                 style=req.prompt_type,
                 model=req.model,
                 generated_at=generated_at,
+                settings=load_config_file().get("pdf"),
             )
-        except PdfExportError as exc:
+        except (ConfigurationError, PdfExportError) as exc:
             raise HTTPException(status_code=500, detail=str(exc))
         return Response(
             content=data,

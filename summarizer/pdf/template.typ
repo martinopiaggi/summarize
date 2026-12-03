@@ -1,8 +1,10 @@
-// Print template of Summarize. summarizer/pdf/__init__.py appends
+// Print template of Summarize. summarizer/pdf/__init__.py puts in front of it
+//   #let settings = (paper: ..., margin: ..., font: ..., mono-font: ..., font-size: ..., line-spacing: ..., justify: ...)
+// from the pdf: block of summarizer.yaml (see settings.py), and after it
 //   #show: summary-doc.with(kind: ..., kicker: ..., title: ..., title-url: ..., meta: ...)
 // and then the converted summary, whose text only arrives as string literals.
-// Fonts are the ones embedded in Typst, so every machine prints the same;
-// glyphs they lack (CJK, emoji...) fall back to the system fonts.
+// The default fonts are embedded in Typst, so every machine prints the same;
+// glyphs a font lacks (CJK, emoji...) fall back to the system fonts.
 
 #let accent = rgb("#ff6363")
 #let accent-ink = rgb("#9d332b")
@@ -10,12 +12,13 @@
 #let muted = rgb("#6a645c")
 #let hairline = rgb("#e0dbd3")
 #let tint = rgb("#f5f2ee")
-#let serif = "Libertinus Serif"
-#let mono = "DejaVu Sans Mono"
+#let mono = settings.mono-font
+// Sizes are drawn for 10.5pt text and keep their proportions at any font-size.
+#let scaled(size) = size * (settings.font-size / 10.5pt)
 
 // Where a part of the video starts: the pipeline's chunk headers.
 #let chunk(time, url: none) = block(sticky: true, above: 1.8em, below: 1em, {
-  set text(font: mono, size: 7.5pt, fill: accent-ink)
+  set text(font: mono, size: scaled(7.5pt), fill: accent-ink)
   grid(
     columns: (auto, 1fr),
     column-gutter: 0.7em,
@@ -29,7 +32,7 @@
 // one (a syntax error, or no Pele on this machine) its source is printed.
 // Both link to mermaid.live, which draws the diagram from the link alone.
 #let mermaid(code, url: none, svg: none) = {
-  let label(body) = text(font: mono, size: 6.5pt, tracking: 0.1em, fill: accent-ink, body)
+  let label(body) = text(font: mono, size: scaled(6.5pt), tracking: 0.1em, fill: accent-ink, body)
   if svg != none {
     block(width: 100%, above: 1.5em, below: 1.5em, {
       // Natural size, shrunk to the text width and to a height that still fits
@@ -48,7 +51,7 @@
   } else {
     block(width: 100%, breakable: true, {
       block(sticky: true, below: 0.5em, {
-        text(font: mono, size: 6.5pt, tracking: 0.1em, fill: muted)[MERMAID DIAGRAM]
+        text(font: mono, size: scaled(6.5pt), tracking: 0.1em, fill: muted)[MERMAID DIAGRAM]
         if url != none {
           h(1fr)
           link(url, label[VIEW THE DIAGRAM ↗])
@@ -67,17 +70,17 @@
 
   set document(title: title)
   set page(
-    paper: "a4",
-    margin: (x: 2.3cm, top: 2.2cm, bottom: 2.5cm),
+    paper: settings.paper,
+    margin: settings.margin,
     footer: context {
-      set text(font: mono, size: 6.5pt, fill: muted, tracking: 0.04em)
+      set text(font: mono, size: scaled(6.5pt), fill: muted, tracking: 0.04em)
       grid(columns: (1fr, auto), [SUMMARIZE], counter(page).display("1 / 1", both: true))
     },
   )
-  set text(font: serif, size: 10.5pt, fill: ink, hyphenate: false)
+  set text(font: settings.font, size: settings.font-size, fill: ink, hyphenate: false)
   set par(
-    justify: not transcript,
-    leading: 0.62em,
+    justify: settings.justify and not transcript,
+    leading: settings.line-spacing,
     spacing: if transcript { 0.55em } else { 1.05em },
     hanging-indent: if transcript { 4.4em } else { 0pt },
   )
@@ -93,11 +96,11 @@
   show link: set text(fill: accent-ink)
   show heading: set block(above: 1.6em, below: 0.75em)
   show heading: set par(justify: false)
-  show heading.where(level: 1): set text(size: 15pt)
-  show heading.where(level: 2): set text(size: 12.5pt)
-  show heading.where(level: 3): set text(size: 11pt)
-  show heading.where(level: 4): set text(size: 10.5pt, style: "italic")
-  show raw: set text(font: mono, size: 8.4pt)
+  show heading.where(level: 1): set text(size: scaled(15pt))
+  show heading.where(level: 2): set text(size: scaled(12.5pt))
+  show heading.where(level: 3): set text(size: scaled(11pt))
+  show heading.where(level: 4): set text(size: scaled(10.5pt), style: "italic")
+  show raw: set text(font: mono, size: scaled(8.4pt))
   show raw.where(block: true): it => block(width: 100%, fill: tint, inset: (x: 10pt, y: 9pt), radius: 3pt, it)
   show raw.where(block: false): it => box(fill: tint, outset: (x: 1.5pt, y: 2.5pt), radius: 2pt, it)
   // Explicit spacing: quote's own show-set rules would space this block 2.4em/1.8em.
@@ -105,16 +108,16 @@
     set text(fill: muted, style: "italic")
     it.body
   })
-  show table: set text(size: 9.4pt)
+  show table: set text(size: scaled(9.4pt))
   show table: set par(justify: false)
   show table.cell.where(y: 0): set text(weight: "bold")
 
   block(width: 100%, below: 2em, {
     set par(justify: false)
     if kicker != none {
-      block(below: 0.9em, text(size: 7.5pt, weight: "bold", tracking: 0.16em, fill: accent-ink, upper(kicker)))
+      block(below: 0.9em, text(size: scaled(7.5pt), weight: "bold", tracking: 0.16em, fill: accent-ink, upper(kicker)))
     }
-    let heading = text(size: 21pt, weight: "bold", title)
+    let heading = text(size: scaled(21pt), weight: "bold", title)
     block(below: 1em, if title-url == none { heading } else { link(title-url, text(fill: ink, heading)) })
     if meta.len() > 0 {
       block(below: 1.1em, grid(
@@ -123,8 +126,8 @@
         row-gutter: 0.55em,
         ..meta
           .map(item => (
-            text(font: mono, size: 6.5pt, tracking: 0.1em, fill: muted, baseline: -0.5pt, upper(item.label)),
-            text(size: 9pt, fill: muted, if item.url == none { item.value } else { link(item.url, item.value) }),
+            text(font: mono, size: scaled(6.5pt), tracking: 0.1em, fill: muted, baseline: -0.5pt, upper(item.label)),
+            text(size: scaled(9pt), fill: muted, if item.url == none { item.value } else { link(item.url, item.value) }),
           ))
           .flatten(),
       ))

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Print to PDF in every interface: **Print PDF** in Streamlit (Summary and Transcript tabs), `--output-format pdf` and `summarizer pdf FILE...` (prints saved summaries) on the CLI, `POST /pdf` in the HTTP API, a **🖨 Print PDF** button under Telegram summaries, and **Save as PDF** in Raycast. Summaries are typeset in process by [Typst](https://typst.app): A4, with the title, style, source, date and model on top, heading bookmarks, clickable links and timestamps, tables, highlighted code and typographic quotes; Mermaid diagrams are drawn as vector graphics by [Pele](https://github.com/obsidianmd/pele), Obsidian's Mermaid renderer, without a browser, and print as source with a mermaid.live link where Pele cannot draw them. Optional `pdf` extra (`pip install "martino-summarize[pdf]"`, also in `all`): self-contained wheels, no LaTeX, browser or system libraries. See [Print to PDF](https://summarize.martino.im/features/print-to-pdf)
+- A `pdf:` block in `summarizer.yaml` sets the paper, margins, fonts, font size, line spacing and justification of printed PDFs, in every interface. A wrong value is reported by name with a likely fix, before any API call on the CLI. See [Page layout](https://summarize.martino.im/features/print-to-pdf#page-layout)
 
 ### Changed
 

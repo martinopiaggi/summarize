@@ -14,13 +14,11 @@ from typing import Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-# Fonts embedded in Typst, so diagrams print the same on every machine; the
-# accent matches the print template. Every other color keeps Pele's default.
-_OVERRIDES = {
-    "--pele-font": "'Libertinus Serif'",
-    "--pele-font-mono": "'DejaVu Sans Mono'",
-    "--pele-accent": "#9d332b",
-}
+# Pele's fonts are left to their generic fallbacks (sans-serif, monospace):
+# Typst draws those in the font of the text around the image, so diagrams
+# follow the font chosen in summarizer.yaml. The accent matches the print
+# template; every other color keeps Pele's default.
+_OVERRIDES = {"--pele-accent": "#9d332b"}
 _DECLARATION_RE = re.compile(r"(--[\w-]+)\s*:\s*([^;\"]+)")
 _VAR_RE = re.compile(r"var\(\s*(--[\w-]+)\s*(?:,\s*([^()]*))?\)")
 _HEX = r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b"

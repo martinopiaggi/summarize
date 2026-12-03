@@ -19,6 +19,7 @@ from markdown_it import MarkdownIt
 from markdown_it.tree import SyntaxTreeNode
 
 from .diagrams import mermaid_svg
+from .settings import Length
 
 # The pipeline's chunk headers: "00:23:34 - https://youtu.be/...&t=1414" or "00:23:34".
 _CHUNK_RE = re.compile(r"^(\d{1,2}:\d{2}:\d{2})(?:\s+-\s+(https?://\S+))?$")
@@ -53,11 +54,13 @@ def content(text: str) -> str:
 
 
 def typst_value(value: Any) -> str:
-    """Serialize None, bools, strings, lists and dicts as Typst literals."""
+    """Serialize None, bools, strings, checked lengths, lists and dicts as Typst literals."""
     if value is None:
         return "none"
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, Length):
+        return str(value)
     if isinstance(value, str):
         return string(value)
     if isinstance(value, (list, tuple)):

@@ -157,7 +157,8 @@ python -m summarizer --type "Local File" --source "./lecture.mp4" --provider gro
 # Batch process
 python -m summarizer --source "URL1" "URL2" "URL3" --provider gemini
 
-# Printable PDF, straight away or from a summary saved earlier (needs the pdf extra)
+# Printable PDF, straight away or from a summary saved earlier (needs the pdf extra).
+# Paper, margins and fonts come from the pdf: block of summarizer.yaml.
 python -m summarizer --source "URL" --output-format pdf
 python -m summarizer pdf summaries/watch_20260207_234533.md
 

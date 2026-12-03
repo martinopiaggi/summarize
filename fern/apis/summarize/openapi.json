@@ -219,7 +219,7 @@
     "/pdf": {
       "post": {
         "summary": "Print a summary as PDF",
-        "description": "Lay out a summary as a printable PDF (needs the pdf extra on the server).",
+        "description": "Lay out a summary as a printable PDF, in the layout set by the pdf: block of summarizer.yaml.",
         "operationId": "pdf_pdf_post",
         "requestBody": {
           "content": {

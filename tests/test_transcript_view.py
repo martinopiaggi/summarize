@@ -148,9 +148,12 @@ def test_history_uses_its_own_transcript():
 def test_print_pdf_lays_out_each_tab_only_when_clicked():
     app = _result_app()
     app.session_state.current_meta = {"source": "https://youtu.be/abc", "style": "Summarization", "model": "m"}
+    settings = {"font-size": "12pt"}  # the pdf: block of summarizer.yaml
     with patch("webapp.ui.st.download_button") as download, patch(
         "webapp.ui.pdf_available", return_value=True
-    ), patch("webapp.ui.render_pdf", return_value=b"%PDF-fake") as render:
+    ), patch("webapp.ui.load_pdf_settings", return_value=settings), patch(
+        "webapp.ui.render_pdf", return_value=b"%PDF-fake"
+    ) as render:
         app.run()
         assert not app.exception
         buttons = {call.kwargs["key"]: call for call in download.call_args_list}
@@ -163,10 +166,17 @@ def test_print_pdf_lays_out_each_tab_only_when_clicked():
 
         assert summary_pdf.kwargs["data"]() == b"%PDF-fake"
         render.assert_called_once_with(
-            "Summary text", kind="summary", source="https://youtu.be/abc", style="Summarization", model="m"
+            "Summary text",
+            kind="summary",
+            settings=settings,
+            source="https://youtu.be/abc",
+            style="Summarization",
+            model="m",
         )
         buttons["print_transcript"].kwargs["data"]()
-        render.assert_called_with("00:00:00 cached transcript", kind="transcript", source="https://youtu.be/abc")
+        render.assert_called_with(
+            "00:00:00 cached transcript", kind="transcript", settings=settings, source="https://youtu.be/abc"
+        )
 
 
 def test_print_pdf_is_disabled_with_the_install_hint_without_the_extra():
@@ -178,3 +188,15 @@ def test_print_pdf_is_disabled_with_the_install_hint_without_the_extra():
     assert not app.exception
     print_button = next(call for call in download.call_args_list if call.kwargs["key"] == "print_summary")
     assert print_button.kwargs["disabled"] and print_button.kwargs["help"] == INSTALL_HINT
+
+
+def test_print_pdf_is_disabled_and_says_why_when_a_pdf_setting_is_wrong():
+    app = _result_app()
+    with patch("webapp.ui.st.download_button") as download, patch(
+        "webapp.ui.pdf_available", return_value=True
+    ), patch("webapp.ui.load_pdf_settings", return_value={"font-size": 12}), patch("webapp.ui.render_pdf") as render:
+        app.run()
+    assert not app.exception and not render.called
+    print_button = next(call for call in download.call_args_list if call.kwargs["key"] == "print_summary")
+    assert print_button.kwargs["disabled"]
+    assert print_button.kwargs["help"] == "summarizer.yaml pdf.font-size: 12 needs a unit, e.g. 11pt"

@@ -254,13 +254,14 @@ def summary_file(result: Result) -> tuple:
     return f"{_slug(result.job.source)}_{datetime.now():%Y%m%d_%H%M%S}.md", data.encode("utf-8")
 
 
-def pdf_file(result: Result) -> tuple:
+def pdf_file(result: Result, settings: Optional[Dict[str, Any]] = None) -> tuple:
     """(file name, bytes) of a summary as a printable PDF; raises PdfExportError."""
     data = render_pdf(
         result.summary,
         source=result.job.source.label,
         style=result.prompt_type,
         model=result.config.get("model"),
+        settings=settings,
     )
     return f"{_slug(result.job.source)}_{datetime.now():%Y%m%d_%H%M%S}.pdf", data
 

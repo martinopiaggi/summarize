@@ -17,7 +17,7 @@ import streamlit as st
 import yaml
 
 from summarizer.downloaders import is_youtube_url
-from summarizer.pdf import INSTALL_HINT, pdf_available, render_pdf
+from summarizer.pdf import INSTALL_HINT, PdfExportError, check_settings, pdf_available, render_pdf
 from summarizer.prompts import get_available_prompts
 from summarizer.jev import JEV_DEFAULTS, enabled, supports_systemone
 from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS, SIDECARS
@@ -29,6 +29,7 @@ from webapp.config import (
     coerce_int,
     load_config,
     load_config_raw,
+    load_pdf_settings,
     save_config_raw,
     save_defaults,
 )
@@ -644,22 +645,33 @@ def _lookup_cached_transcript(source, source_type, sidebar, force_download):
 
 
 def _print_pdf_button(content, file_type, meta):
-    """Download a printable PDF, laid out only when clicked."""
-    available = pdf_available()
+    """Download a printable PDF, laid out only when clicked.
+
+    The pdf settings are checked now: a mistake in them disables the button
+    and says why, as a failed click would only report a generic error.
+    """
     if file_type == "transcript":
         meta = {"source": meta.get("source")}
+    settings = None
+    problem = None if pdf_available() else INSTALL_HINT
+    if problem is None:
+        try:
+            settings = load_pdf_settings()
+            check_settings(settings)
+        except PdfExportError as exc:
+            problem = str(exc)
 
     def _layout():
-        return render_pdf(content, kind=file_type, **meta)
+        return render_pdf(content, kind=file_type, settings=settings, **meta)
 
     st.download_button(
         "Print PDF",
-        data=_layout if available else b"",
+        data=_layout if problem is None else b"",
         file_name=f"{file_type}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.pdf",
         mime="application/pdf",
         on_click="ignore",
-        disabled=not available,
-        help=None if available else INSTALL_HINT,
+        disabled=problem is not None,
+        help=problem,
         use_container_width=True,
         key=f"print_{file_type}",
     )

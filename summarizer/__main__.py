@@ -14,7 +14,8 @@ from .config_file import (
     create_example_config,
 )
 from .api_utils import build_runtime_config, format_output, get_file_extension
-from .pdf import INSTALL_HINT, PdfExportError, parse_saved_summary, pdf_available, render_pdf
+from .exceptions import ConfigurationError
+from .pdf import INSTALL_HINT, PdfExportError, check_settings, parse_saved_summary, pdf_available, render_pdf
 from .sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS
 
 
@@ -301,6 +302,7 @@ def process_url(
     verbose: bool,
     output_format: str = "markdown",
     no_save: bool = False,
+    pdf_settings: Optional[dict] = None,
 ) -> bool:
     """Process a single URL."""
     if verbose:
@@ -321,7 +323,11 @@ def process_url(
         if output_format == "pdf":
             try:
                 formatted = render_pdf(
-                    summary, source=url, style=metadata["prompt_type"], model=metadata["model"]
+                    summary,
+                    source=url,
+                    style=metadata["prompt_type"],
+                    model=metadata["model"],
+                    settings=pdf_settings,
                 )
             except PdfExportError as exc:
                 # The summary cost real API calls: keep it as Markdown rather than lose it.
@@ -369,7 +375,7 @@ def process_url(
         return False
 
 
-def print_saved_summaries(files: List[str], output: Optional[str] = None) -> int:
+def print_saved_summaries(files: List[str], output: Optional[str] = None, settings: Optional[dict] = None) -> int:
     """Write a PDF for each saved Markdown summary; returns the exit code."""
     if output and len(files) > 1:
         print_status("--output works with one input file only", "ERROR", True)
@@ -377,13 +383,18 @@ def print_saved_summaries(files: List[str], output: Optional[str] = None) -> int
     if not pdf_available():
         print_status(INSTALL_HINT, "ERROR", True)
         return 1
+    try:
+        check_settings(settings)
+    except PdfExportError as exc:
+        print_status(str(exc), "ERROR", True)
+        return 1
     failures = 0
     for name in files:
         source_path = Path(name)
         target = Path(output) if output else source_path.with_suffix(".pdf")
         try:
             body, source, generated_at = parse_saved_summary(source_path.read_text(encoding="utf-8"))
-            target.write_bytes(render_pdf(body, source=source, generated_at=generated_at))
+            target.write_bytes(render_pdf(body, source=source, generated_at=generated_at, settings=settings))
         except (OSError, UnicodeDecodeError, PdfExportError) as exc:
             print_status(f"{name}: {exc}", "ERROR", True)
             failures += 1
@@ -417,7 +428,12 @@ def cli():
         sys.exit(run_from_args(args))
 
     if args.command == "pdf":
-        sys.exit(print_saved_summaries(args.files, args.output))
+        try:
+            file_config = {} if args.no_config else load_config_file(Path(args.config) if args.config else None)
+        except ConfigurationError as exc:
+            print_status(str(exc), "ERROR", True)
+            sys.exit(1)
+        sys.exit(print_saved_summaries(args.files, args.output, file_config.get("pdf")))
 
     # Handle --init-config
     if args.init_config:
@@ -502,6 +518,11 @@ def cli():
         if not pdf_available():
             print_status(INSTALL_HINT, "ERROR", True)
             sys.exit(1)
+        try:
+            check_settings(file_config.get("pdf"))
+        except PdfExportError as exc:
+            print_status(str(exc), "ERROR", True)
+            sys.exit(1)
         if args.no_save and sys.stdout.isatty():
             print_status(
                 "Refusing to write a PDF to the terminal: drop --no-save or redirect stdout to a file",
@@ -570,6 +591,7 @@ def cli():
             verbose,
             args.output_format,
             args.no_save,
+            file_config.get("pdf"),
         ):
             success_count += 1
 

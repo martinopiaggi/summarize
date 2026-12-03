@@ -773,9 +773,9 @@ class SummarizeBot:
             self.sender.send_document(chat_id, name, data, reply_to=message_id, thread_id=thread_id)
             return None
         if action == "pdf":
-            try:
-                name, data = pdf_file(result)
-            except PdfExportError as exc:
+            try:  # summarizer.yaml is read now, so a PDF follows its latest pdf settings
+                name, data = pdf_file(result, load_file_config(self.options.config_path).get("pdf"))
+            except (ConfigurationError, PdfExportError) as exc:
                 return f"No PDF: {exc}"[:190]
             self.sender.send_document(chat_id, name, data, reply_to=message_id, thread_id=thread_id)
             return None

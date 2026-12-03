@@ -2,6 +2,7 @@
 
 import base64
 import json
+import re
 import sys
 import zlib
 from datetime import datetime
@@ -154,7 +155,7 @@ def test_pele_css_becomes_plain_values_typst_can_draw():
     resolved = resolve_css(svg)
     assert "var(" not in resolved and "color-mix" not in resolved
     assert '<rect fill="#e6e6e6"/>' in resolved and '<rect fill="#f2f2f2"/>' in resolved  # 50% with white
-    assert "font-family:'Libertinus Serif'" in resolved  # a font embedded in Typst
+    assert "font-family:sans-serif" in resolved  # which Typst draws in the font of the text around
     assert '<text fill="currentColor">' in resolved
 
 
@@ -260,6 +261,81 @@ def test_missing_extra_is_reported_with_the_install_command(monkeypatch):
         pdf_module.render_pdf("x")
 
 
+# ── pdf: settings in summarizer.yaml ─────────────────────────────────────────
+
+
+def test_settings_default_to_the_built_in_look(markup):
+    from summarizer.pdf.settings import DEFAULTS
+
+    assert pdf_module.check_settings(None) == pdf_module.check_settings({}) == DEFAULTS
+    assert pdf_module.typst_document("Body").startswith(
+        '#let settings = (paper: "a4", margin: (top: 2.2cm, bottom: 2.5cm, left: 2.3cm, right: 2.3cm), '
+        'font: "Libertinus Serif", mono-font: "DejaVu Sans Mono", font-size: 10.5pt, line-spacing: 0.62em, '
+        "justify: true)\n"
+    )
+
+
+@needs_typst
+def test_settings_take_the_spellings_people_write():
+    layout = pdf_module.check_settings(
+        {
+            "paper": "Letter",
+            "margin": {"x": "2cm", "left": "3 cm", "y": "1in"},
+            "font_size": "12pt",
+            "font": "libertinus serif",
+            "justify": False,
+        }
+    )
+    assert layout["paper"] == "us-letter" and layout["font-size"] == "12pt"
+    assert layout["margin"] == {"top": "1in", "bottom": "1in", "left": "3cm", "right": "2cm"}  # left beats x
+    assert layout["font"] == "Libertinus Serif" and layout["justify"] is False
+    assert set(pdf_module.check_settings({"margin": "1.5cm"})["margin"].values()) == {"1.5cm"}
+
+
+@needs_typst
+@pytest.mark.parametrize(
+    "settings, message",
+    [
+        ("big", "pdf: must hold settings"),
+        ({"fontsize": "11pt"}, "pdf.fontsize: is not a setting (did you mean font-size?)"),
+        ({"mainfont": "Inter"}, "pdf.mainfont: is not a setting (did you mean font?)"),  # Pandoc's name
+        ({"font-size": 11}, "pdf.font-size: 11 needs a unit, e.g. 11pt"),
+        ({"font-size": "0pt"}, "pdf.font-size: must be more than 0"),
+        ({"line-spacing": "1.5"}, 'pdf.line-spacing: "1.5" is not a length'),
+        ({"margin": {"middle": "1cm"}}, "pdf.margin.middle: is not a side"),
+        ({"margin": {"x": "2,5cm"}}, 'pdf.margin.x: "2,5cm" is not a length'),
+        ({"paper": "a44"}, 'pdf.paper: Typst has no paper called "a44"'),
+        ({"paper": 'a4") #read("x'}, "pdf.paper: Typst has no paper called"),
+        ({"font": "Libertinus"}, 'pdf.font: no font called "Libertinus" on this machine (did you mean Libertinus Serif?)'),
+        ({"justify": "yes"}, 'pdf.justify: "yes" is not true or false'),
+    ],
+)
+def test_a_wrong_setting_is_named_with_its_fix(settings, message):
+    with pytest.raises(PdfExportError) as error:
+        pdf_module.check_settings(settings)
+    assert str(error.value).startswith("summarizer.yaml ") and message in str(error.value)
+
+
+def _page_size(pdf: bytes) -> list:
+    return [float(n) for n in re.search(rb"/MediaBox\s*\[([^\]]+)\]", pdf)[1].split()][2:]
+
+
+@needs_typst
+def test_settings_reach_the_page():
+    pdf = pdf_module.render_pdf("# Title\n\nText", settings={"paper": "us-letter", "font": "DejaVu Sans Mono"})
+    assert _page_size(pdf) == [612, 792]
+    assert b"DejaVuSansMono" in pdf and b"Libertinus" not in pdf
+
+
+@needs_typst
+def test_drawn_diagrams_take_the_font_of_the_text():
+    pytest.importorskip("mermaidx")
+    pdf = pdf_module.render_pdf(
+        "```mermaid\ngraph LR\n  A[Start] --> B[Done]\n```", settings={"font": "DejaVu Sans Mono"}
+    )
+    assert b"DejaVuSansMono" in pdf and b"Libertinus" not in pdf
+
+
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 
@@ -304,8 +380,20 @@ def test_cli_keeps_the_summary_as_markdown_when_layout_fails(tmp_path, monkeypat
     assert saved.read_text(encoding="utf-8").endswith("Body")
 
 
+def test_cli_checks_the_pdf_settings_before_summarizing(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "summarizer.yaml").write_text("pdf:\n  font-size: 11\n", encoding="utf-8")
+    monkeypatch.setattr("summarizer.__main__.pdf_available", lambda: True)
+    args = [arg for arg in _summarize_args(tmp_path, "-f", "pdf") if arg != "--no-config"]
+    with patch("summarizer.__main__.main") as core, pytest.raises(SystemExit) as exit_info:
+        _run_cli(monkeypatch, *args)
+    assert exit_info.value.code == 1 and not core.called
+    assert "pdf.font-size: 11 needs a unit" in capsys.readouterr().out
+
+
 @needs_typst
 def test_cli_pdf_subcommand_prints_saved_summaries(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # no summarizer.yaml: the built-in layout
     saved = tmp_path / "watch_20260101_120000.md"
     saved.write_text("# Summary for: https://youtu.be/abc\n\nGenerated on: 2026-01-01 12:00:00\n\nBody", encoding="utf-8")
     with pytest.raises(SystemExit) as exit_info:
@@ -318,7 +406,26 @@ def test_cli_pdf_subcommand_prints_saved_summaries(tmp_path, monkeypatch):
     assert exit_info.value.code == 1  # one file failed, the other was still printed
 
 
+@needs_typst
+def test_cli_pdf_subcommand_follows_the_pdf_settings(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / "summarizer.yaml"
+    saved = tmp_path / "talk.md"
+    saved.write_text("Body", encoding="utf-8")
+    config.write_text("pdf:\n  paper: us-letter\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exit_info:
+        _run_cli(monkeypatch, "pdf", str(saved))
+    assert exit_info.value.code == 0 and _page_size(saved.with_suffix(".pdf").read_bytes()) == [612, 792]
+
+    config.write_text("pdf:\n  paper: us-leter\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exit_info:
+        _run_cli(monkeypatch, "pdf", str(saved), "-o", str(tmp_path / "again.pdf"))
+    assert exit_info.value.code == 1 and not (tmp_path / "again.pdf").exists()
+    assert 'pdf.paper: Typst has no paper called "us-leter"' in capsys.readouterr().out
+
+
 def test_cli_pdf_subcommand_output_needs_a_single_input(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     with pytest.raises(SystemExit) as exit_info:
         _run_cli(monkeypatch, "pdf", "a.md", "b.md", "-o", str(tmp_path / "x.pdf"))
     assert exit_info.value.code == 1
@@ -328,11 +435,12 @@ def test_cli_pdf_subcommand_output_needs_a_single_input(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
     pytest.importorskip("fastapi")
     from fastapi.testclient import TestClient
     from summarizer.server import app
 
+    monkeypatch.setattr("summarizer.server.load_config_file", lambda: {})  # not the summarizer.yaml of this machine
     return TestClient(app)
 
 
@@ -362,3 +470,14 @@ def test_api_pdf_errors(client):
     ):
         response = client.post("/pdf", json={"markdown": "x"})
     assert response.status_code == 500 and "oops" in response.json()["detail"]
+
+
+@needs_typst
+def test_api_pdf_follows_the_pdf_settings_of_the_server(client, monkeypatch):
+    monkeypatch.setattr("summarizer.server.load_config_file", lambda: {"pdf": {"paper": "us-letter"}})
+    response = client.post("/pdf", json={"markdown": "Body"})
+    assert response.status_code == 200 and _page_size(response.content) == [612, 792]
+
+    monkeypatch.setattr("summarizer.server.load_config_file", lambda: {"pdf": {"fontsize": "11pt"}})
+    response = client.post("/pdf", json={"markdown": "Body"})
+    assert response.status_code == 500 and "did you mean font-size?" in response.json()["detail"]

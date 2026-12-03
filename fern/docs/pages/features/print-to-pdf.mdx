@@ -1,6 +1,6 @@
 # Print to PDF
 
-Every interface can turn a summary into a printable PDF: an A4 document with the title, source, date and model on top, typeset by [Typst](https://typst.app) inside Python. No LaTeX, browser or system library is involved.
+Every interface can turn a summary into a printable PDF: an A4 document with the title, source, date and model on top, typeset by [Typst](https://typst.app) inside Python. No LaTeX, browser or system library is involved. The paper, margins and fonts can be changed in [`summarizer.yaml`](#page-layout).
 
 ## Install
 
@@ -46,9 +46,40 @@ summarizer pdf summaries/watch_20260101_120000.md -o talk.pdf
 - A diagram Pele cannot draw, usually because of a syntax error, prints as source with that link, and mermaid.live shows where the error is. Pele runs on Windows, Apple silicon Macs and 64-bit Linux, including the Docker image; on other platforms, such as Intel Macs, every diagram prints as source.
 - Transcripts print one line per caption, with the timestamps in their own column.
 
+## Page Layout
+
+An optional `pdf:` block in [`summarizer.yaml`](../getting-started/configuration) sets the paper, margins and type of every PDF, from every interface. List only what you want to change; these are the defaults:
+
+```yaml
+pdf:
+  paper: a4                # a5, us-letter... any paper Typst knows
+  margin: {top: 2.2cm, bottom: 2.5cm, x: 2.3cm}
+  font: Libertinus Serif   # any font installed where the PDF is made
+  mono-font: DejaVu Sans Mono
+  font-size: 10.5pt
+  line-spacing: 0.62em
+  justify: true
+```
+
+| Setting | Value |
+|---------|-------|
+| `paper` | A [paper name](https://typst.app/docs/reference/layout/page/#parameters-paper) Typst knows: `a4`, `a5`, `us-letter` (or `letter`), `us-legal`... |
+| `margin` | One length for every side (`2cm`), or only some sides: `top`, `bottom`, `left`, `right`, `x` for left and right, `y` for top and bottom. A side left out keeps its default, and a side named on its own wins over `x` or `y` |
+| `font` | The text, titles and drawn Mermaid diagrams. The name of a font family installed on the machine that makes the PDF, in any case: for the HTTP API, Raycast and Telegram, that is the server |
+| `mono-font` | Code, timestamps and the small labels, likewise |
+| `font-size` | The text size. Headings, tables, code and labels keep their proportions to it |
+| `line-spacing` | The space between two lines. In `em` it follows the font size |
+| `justify` | `false` for a ragged right edge. Transcripts are never justified |
+
+Lengths need a unit: `pt`, `mm`, `cm` or `in`, and also `em` for `line-spacing`. The file is read each time a PDF is made, so a change applies to the next PDF without a restart, including from the Streamlit **Edit config** panel. Only a font installed after the start needs a restart, since fonts are looked up once.
+
+A wrong value is reported by name, with a fix when there is a likely one, for example `summarizer.yaml pdf.font: no font called "Libertinus" on this machine (did you mean Libertinus Serif?)`. Streamlit disables **Print PDF** and shows the message when you hover it, Telegram answers with it, the CLI stops before summarizing, and the HTTP API returns `500` with it.
+
+Coming from Pandoc? These settings stand for its `papersize`, `geometry`, `mainfont`, `monofont`, `fontsize` and `linestretch` variables, and using one of those names points you to the setting here.
+
 ## Fonts
 
-The text fonts are embedded in Typst (Libertinus Serif and DejaVu Sans Mono), so every machine prints the same. Characters they lack, such as Chinese, Japanese, Korean or emoji, come from the system fonts. Desktops have them; the Docker image only adds emoji. For CJK text in Docker, mount a folder of fonts:
+By default the text fonts are embedded in Typst (Libertinus Serif and DejaVu Sans Mono), so every machine prints the same; [`font` and `mono-font`](#page-layout) can pick installed fonts instead. Characters a font lacks, such as Chinese, Japanese, Korean or emoji, come from the system fonts. Desktops have them; the Docker image only adds emoji. For CJK text in Docker, mount a folder of fonts, which `font:` can then name too:
 
 ```yaml
 services:

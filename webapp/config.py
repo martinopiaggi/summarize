@@ -3,7 +3,7 @@
 Public surface:
     CONFIG_PATH, MIN_CHUNK_SIZE, MAX_CHUNK_SIZE
     normalize_config_section, coerce_int
-    load_config, get_cobalt_url
+    load_config, get_cobalt_url, load_pdf_settings
     load_config_raw, save_config_raw
 """
 
@@ -105,6 +105,14 @@ def get_cobalt_url():
             if url:
                 return url
     return "http://localhost:9000"
+
+
+def load_pdf_settings():
+    """The pdf: block of summarizer.yaml (paper, margins, fonts), or None."""
+    if not CONFIG_PATH.exists():
+        return None
+    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8")) or {}
+    return config.get("pdf") if isinstance(config, dict) else None
 
 
 def load_config_raw():

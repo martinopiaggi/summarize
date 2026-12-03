@@ -1,8 +1,10 @@
 """Printable PDFs of summaries and transcripts, shared by every interface.
 
 ``markup.py`` turns the Markdown into Typst, ``diagrams.py`` has Pele draw its
-Mermaid diagrams as SVG, ``template.typ`` lays it out, and the ``typst``
-package compiles it in process: no LaTeX, browser or system library involved.
+Mermaid diagrams as SVG, ``template.typ`` lays it out with the paper, margins
+and fonts of the ``pdf:`` block of summarizer.yaml (checked by ``settings.py``),
+and the ``typst`` package compiles it in process: no LaTeX, browser or system
+library involved.
 All of it comes with the optional extra: ``pip install "martino-summarize[pdf]"``
 (Pele only where its JavaScript engine has wheels; elsewhere diagrams print as
 source).
@@ -15,9 +17,10 @@ import tempfile
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Mapping, Optional, Tuple
 
 from ..exceptions import SummarizerError
+from .settings import check_settings
 
 INSTALL_HINT = 'PDF export needs the pdf extra: pip install "martino-summarize[pdf]"'
 
@@ -49,19 +52,27 @@ def render_pdf(
     style: Optional[str] = None,
     model: Optional[str] = None,
     generated_at: Optional[datetime] = None,
+    settings: Optional[Mapping[str, Any]] = None,
 ) -> bytes:
     """Lay out a summary (Markdown) or a transcript (plain text) as a PDF.
 
     The title is ``title``, else the one the summary opens with (see
     ``markup._take_title``), else the source. ``style`` is the summary style
-    shown above the title.
+    shown above the title. ``settings`` is the pdf: block of summarizer.yaml.
     """
     if not pdf_available():
         raise PdfExportError(INSTALL_HINT)
     import typst
 
     document = typst_document(
-        text, kind=kind, title=title, source=source, style=style, model=model, generated_at=generated_at
+        text,
+        kind=kind,
+        title=title,
+        source=source,
+        style=style,
+        model=model,
+        generated_at=generated_at,
+        settings=settings,
     )
     # An empty root: even a converter bug could not make Typst read a file.
     with tempfile.TemporaryDirectory(prefix="summarize-pdf-") as root:
@@ -80,11 +91,14 @@ def typst_document(
     style: Optional[str] = None,
     model: Optional[str] = None,
     generated_at: Optional[datetime] = None,
+    settings: Optional[Mapping[str, Any]] = None,
 ) -> str:
-    """The Typst source that ``render_pdf`` compiles (needs markdown-it-py)."""
+    """The Typst source that ``render_pdf`` compiles (needs the pdf extra)."""
     if kind not in ("summary", "transcript"):
         raise ValueError(f"Unknown PDF kind: {kind}")
     from .markup import content, summary_to_typst, transcript_to_typst, typst_value
+
+    checked = typst_value(check_settings(settings))  # before Pele draws anything, to fail fast
 
     if kind == "transcript":
         heading, body = None, transcript_to_typst(text)
@@ -112,7 +126,7 @@ def typst_document(
         "meta": typst_value(meta),
     }
     arguments = ", ".join(f"{key}: {value}" for key, value in header.items())
-    return f"{_template()}\n#show: summary-doc.with({arguments})\n\n{body}\n"
+    return f"#let settings = {checked}\n{_template()}\n#show: summary-doc.with({arguments})\n\n{body}\n"
 
 
 def parse_saved_summary(text: str) -> Tuple[str, Optional[str], Optional[datetime]]:

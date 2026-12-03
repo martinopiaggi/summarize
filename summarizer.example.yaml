@@ -99,3 +99,14 @@ defaults:
   visual-chunk-overlap-seconds: 0
   # visual-max-size-mb: 100
   # visual-max-duration-seconds: 120
+
+# Printed PDFs (needs the pdf extra). Every key is optional; these are the defaults.
+# See https://summarize.martino.im/features/print-to-pdf#page-layout
+# pdf:
+#   paper: a4                # a5, us-letter... any paper Typst knows
+#   margin: {top: 2.2cm, bottom: 2.5cm, x: 2.3cm}   # or one length for every side: 2cm
+#   font: Libertinus Serif   # any font installed where the PDF is made
+#   mono-font: DejaVu Sans Mono
+#   font-size: 10.5pt        # headings, tables and code keep their proportions
+#   line-spacing: 0.62em
+#   justify: true

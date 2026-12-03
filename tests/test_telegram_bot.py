@@ -815,13 +815,28 @@ def test_print_pdf_button_sends_the_summary_as_a_pdf(tmp_path, config_path, monk
     assert name.endswith(".pdf") and data == b"%PDF-fake"
     assert rendered == [(
         FakeCore().summary,
-        {"source": "https://youtu.be/dQw4w9WgXcQ", "style": "Questions and answers", "model": "openai/gpt-oss-120b"},
+        {
+            "source": "https://youtu.be/dQw4w9WgXcQ",
+            "style": "Questions and answers",
+            "model": "openai/gpt-oss-120b",
+            "settings": None,  # summarizer.yaml has no pdf: block
+        },
     )]
+
+    # The pdf: block is read when the button is pressed, so edits apply to the next PDF.
+    config_path.write_text(CONFIG_YAML + "\npdf:\n  paper: a5\n", encoding="utf-8")
+    bot.handle_update({"update_id": 3, **callback(keyboard[1][0]["callback_data"])})
+    assert rendered[-1][1]["settings"] == {"paper": "a5"}
+    config_path.write_text("pdf: [unclosed", encoding="utf-8")
+    bot.handle_update({"update_id": 4, **callback(keyboard[1][0]["callback_data"])})
+    assert api.sent("answerCallbackQuery")[-1]["text"].startswith("No PDF: Failed to load config file")
+    config_path.write_text(CONFIG_YAML, encoding="utf-8")
+    sent_before = len(api.sent("sendDocument"))
 
     def missing_extra(summary, **meta):
         raise PdfExportError(INSTALL_HINT)
 
     monkeypatch.setattr("summarizer.telegram_bot.jobs.render_pdf", missing_extra)
-    bot.handle_update({"update_id": 3, **callback(keyboard[1][0]["callback_data"])})
+    bot.handle_update({"update_id": 5, **callback(keyboard[1][0]["callback_data"])})
     assert api.sent("answerCallbackQuery")[-1]["text"] == f"No PDF: {INSTALL_HINT}"
-    assert len(api.sent("sendDocument")) == 1
+    assert len(api.sent("sendDocument")) == sent_before
