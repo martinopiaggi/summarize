@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
 ### Added
 
 - Print to PDF in every interface: **Print PDF** in Streamlit (Summary and Transcript tabs), `--output-format pdf` and `summarizer pdf FILE...` (prints saved summaries) on the CLI, `POST /pdf` in the HTTP API, a **🖨 Print PDF** button under Telegram summaries, and **Save as PDF** in Raycast. Summaries are typeset in process by [Typst](https://typst.app): A4, with the title, style, source, date and model on top, heading bookmarks, clickable links and timestamps, tables, highlighted code and typographic quotes; Mermaid diagrams are drawn as vector graphics by [Pele](https://github.com/obsidianmd/pele), Obsidian's Mermaid renderer, without a browser, and print as source with a mermaid.live link where Pele cannot draw them. Optional `pdf` extra (`pip install "martino-summarize[pdf]"`, also in `all`): self-contained wheels, no LaTeX, browser or system libraries. See [Print to PDF](https://summarize.martino.im/features/print-to-pdf)
@@ -16,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The Streamlit app needs Streamlit 1.52 or later, which builds the PDF only when you click **Print PDF**
 - The Docker image includes the `pdf` extra and an emoji font for printed PDFs
+
+### Fixed
+
+- In Streamlit, **Copy to clipboard** on the Summary tab copied the summary and then the transcript, and the one on the Transcript tab did nothing
 
 ## [0.6.0] - 2026-11-18
 
@@ -118,6 +124,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial public development: multi-source video ingest, transcript + visual summarization paths, CLI, FastAPI, Streamlit, Docker, Raycast extension, and agent skill.
 
+[0.7.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.7.0
 [0.6.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.6.0
 [0.5.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.5.0
 [0.4.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.4.0
