@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Mermaid Diagram` and `Distill Wisdom with diagrams` remind the model that Mermaid draws more than flowcharts (timeline, gantt, mindmap, quadrant chart, pie, xychart...) and ask for the type that fits the content
+
 ## [0.7.0] - 2026-12-03
 
 ### Added
