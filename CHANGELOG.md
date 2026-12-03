@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-03
+
 ### Changed
 
 - `Mermaid Diagram` and `Distill Wisdom with diagrams` remind the model that Mermaid draws more than flowcharts (timeline, gantt, mindmap, quadrant chart, pie, xychart...) and ask for the type that fits the content
@@ -128,6 +130,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial public development: multi-source video ingest, transcript + visual summarization paths, CLI, FastAPI, Streamlit, Docker, Raycast extension, and agent skill.
 
+[0.7.1]: https://github.com/martinopiaggi/summarize/releases/tag/v0.7.1
 [0.7.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.7.0
 [0.6.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.6.0
 [0.5.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.5.0
