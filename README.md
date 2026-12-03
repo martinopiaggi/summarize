@@ -4,8 +4,6 @@
     <img alt="Video summarizer demo" src="./summarize_sample.gif">
 </p>
 
-https://github.com/user-attachments/assets/d59e4879-f527-47c0-bdcc-bc512a87ce94
-
 > Turn any video — a lecture, TikTok, or Drive recording — into distilled markdown: Q&A, fact-checks, tutorials, Mermaid diagrams, essays, and more. 
 
 - **11+ sources**: Local-first summarization for YouTube, Instagram, TikTok, X, Reddit, Facebook, Drive, Dropbox, local files
@@ -14,6 +12,8 @@ https://github.com/user-attachments/assets/d59e4879-f527-47c0-bdcc-bc512a87ce94
 - **Print to PDF** from every interface: typeset A4 documents with clickable timestamps, no LaTeX needed
 - **Transcript cache** + optional JEV prefiltering + optional Cobalt sidecar for yt-dlp fallbacks + optional vision mode
 - **Optional transcript sidecar**: [TranscriptFetch](https://transcriptfetch.com) fetches YouTube, TikTok, and Instagram transcripts from servers where YouTube blocks downloads
+
+https://github.com/user-attachments/assets/d59e4879-f527-47c0-bdcc-bc512a87ce94
 
 ## Documentation
  
@@ -41,9 +41,7 @@ Output: `summaries/watch_YYYYMMDD_HHMMSS.md`.
 
 Configuration lives in `summarizer.yaml` and `.env`. 
 
-To use the TranscriptFetch sidecar, add `TRANSCRIPTFETCH_API_KEY` to `.env` and run with `--sidecar transcriptfetch` (or set `sidecar: transcriptfetch` in `summarizer.yaml`). See [Transcript sidecar](https://summarize.martino.im/integrations/transcript-sidecar).
-
-Prefer Telegram? Create a bot with [@BotFather](https://t.me/BotFather), add `TELEGRAM_BOT_TOKEN` to `.env` and run `summarizer telegram`: send it links, videos, audio or voice messages and get formatted Markdown summaries back. See [Telegram Bot](https://summarize.martino.im/integrations/telegram).
+Prefer Telegram? Create a bot, add `TELEGRAM_BOT_TOKEN` to `.env` and run `summarizer telegram`: send it links, videos, audio or voice messages and get formatted Markdown summaries back. See https://summarize.martino.im/integrations/telegram .
 
 Prefer Docker? 
 
