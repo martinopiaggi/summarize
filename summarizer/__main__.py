@@ -493,8 +493,11 @@ def cli():
         "jev_exclude": args.jev_exclude,
     }
 
-    # Merge configs
-    merged = merge_configs(file_config, cli_args)
+    try:
+        merged = merge_configs(file_config, cli_args)
+    except ConfigurationError as exc:
+        print_status(str(exc), "ERROR", True)
+        sys.exit(1)
 
     # Validate required fields
     if not merged.get("base_url") or not merged.get("model"):

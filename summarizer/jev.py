@@ -7,7 +7,7 @@ import time
 
 import aiohttp
 
-from .config import get_api_key
+from .config import DEFAULT_CONFIG, JEV_DEFAULTS, get_api_key
 from .exceptions import APIError, ConfigurationError
 from .progress import print_status
 from .proxy import get_proxy_url, should_proxy_url
@@ -19,16 +19,6 @@ MAX_STATE_BYTES = 28000
 MAX_REQUEST_BYTES = 60000
 MAX_BATCH_TEXT_BYTES = 16000
 MAX_BATCH_UNITS = 128
-
-JEV_DEFAULTS = {
-    "use_jev_prefiltering": False,
-    "jev_provider": "openrouter",
-    "jev_include": "",
-    "jev_exclude": "",
-    "jev_keep_ratio": 0.35,
-    "jev_threshold": 0.5,
-    "jev_timeout": 5.0,
-}
 
 
 def supports_systemone(provider):
@@ -329,7 +319,7 @@ async def prefilter_chunks(chunks, config, template=""):
             if explicit_rules:
                 raise selection_failure(error) from error
             plans.append((None, error))
-    semaphore = asyncio.Semaphore(config.get("parallel_api_calls", 5))
+    semaphore = asyncio.Semaphore(config.get("parallel_api_calls", DEFAULT_CONFIG["parallel_api_calls"]))
     failures = 0
     requests = 0
 

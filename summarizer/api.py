@@ -4,6 +4,7 @@ import asyncio
 import aiohttp
 import logging
 from typing import Dict, List, Tuple, Any
+from .config import DEFAULT_CONFIG
 from .exceptions import APIError, ConfigurationError
 from .progress import ProgressBar, SimpleProgress, print_status
 from .proxy import get_proxy_url, should_proxy_url
@@ -313,7 +314,7 @@ async def process_chunks(
         return [("", "No relevant content matched the JEV filter.")]
     chunks = filtered_chunks
     verbose = config.get("verbose", False)
-    semaphore = asyncio.Semaphore(config.get("parallel_api_calls", 5))
+    semaphore = asyncio.Semaphore(config.get("parallel_api_calls", DEFAULT_CONFIG["parallel_api_calls"]))
     completed = [0]  # Using list to allow mutation in nested function
 
     # Initialize progress

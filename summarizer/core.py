@@ -5,7 +5,7 @@ import logging
 import os
 
 from .api import extract_and_clean_chunks, format_summary_with_timestamps, process_chunks
-from .config import get_api_key, validate_config
+from .config import DEFAULT_CONFIG, get_api_key, validate_config
 from .exceptions import APIError, SummarizerError, TranscriptError
 from .progress import ProgressSpinner, print_status
 from .prompts import load_prompt_template
@@ -152,16 +152,14 @@ def main(config: dict) -> str:
             if not transcript or not transcript.strip():
                 raise TranscriptError("No transcript content to process")
 
-            # Extract chunks with timestamps
+            chunk_size = config.get("chunk_size", DEFAULT_CONFIG["chunk_size"])
             with ProgressSpinner("Preparing content chunks", verbose):
-                chunks = extract_and_clean_chunks(
-                    transcript, config.get("chunk_size", 10000)
-                )
+                chunks = extract_and_clean_chunks(transcript, chunk_size)
             if not chunks:
                 raise TranscriptError("Failed to create content chunks")
 
             print_status(
-                f"Number of chunks: {len(chunks)} (chunk size: {config.get('chunk_size', 10000)})",
+                f"Number of chunks: {len(chunks)} (chunk size: {chunk_size})",
                 "SUCCESS",
                 verbose,
             )
@@ -169,7 +167,7 @@ def main(config: dict) -> str:
             # Load template
             with ProgressSpinner("Loading prompt template", verbose):
                 template = load_prompt_template(
-                    config.get("prompt_type", "Questions and answers")
+                    config.get("prompt_type", DEFAULT_CONFIG["prompt_type"])
                 )
             print_status("Template loaded", "SUCCESS", verbose)
 

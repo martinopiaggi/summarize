@@ -1,11 +1,12 @@
 """Config file support for the summarizer package."""
 
 import json
-import os
 import re
 from pathlib import Path
 from typing import Dict, Optional, Any
+from .config import DEFAULT_CONFIG
 from .exceptions import ConfigurationError
+from .jev import resolve_provider
 from .runtime_env import fill_env_defaults, normalize_config_key, normalize_config_section
 
 
@@ -104,28 +105,7 @@ def merge_configs(file_config: Dict, cli_args: Dict) -> Dict:
     Returns:
         Merged configuration dictionary
     """
-    # Start with defaults
-    merged = {
-        "chunk_size": 10000,
-        "parallel_api_calls": 30,
-        "max_output_tokens": 4096,
-        "prompt_type": "Questions and answers",
-        "language": "auto",
-        "output_language": "auto",
-        "transcription_method": "Cloud Whisper",
-        "speed": 1.0,
-        "output_dir": "summaries",
-        "cobalt_base_url": os.getenv("COBALT_BASE_URL", "http://localhost:9000"),
-        "cache_transcript": True,
-        "cache_transcript_persist": False,
-        "visual": False,
-        "visual_compression": "off",
-        "visual_max_size_mb": None,
-        "visual_max_duration_seconds": None,
-        "visual_chunk_seconds": "auto",
-        "visual_chunk_overlap_seconds": 0,
-    }
-
+    merged = DEFAULT_CONFIG.copy()
     defaults = normalize_config_section(file_config.get("defaults"))
     _check_config_keys(defaults)
     merged.update(fill_env_defaults(defaults))
@@ -140,10 +120,6 @@ def merge_configs(file_config: Dict, cli_args: Dict) -> Dict:
     _check_config_keys(overrides)
     merged.update(overrides)
 
-    from .jev import JEV_DEFAULTS, resolve_provider
-
-    for key, value in JEV_DEFAULTS.items():
-        merged.setdefault(key, value)
     merged["jev_provider_config"] = resolve_provider(merged, file_config.get("providers", {}))
     return merged
 

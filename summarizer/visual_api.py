@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Tuple
 import aiohttp
 
 from .api import parse_response_content
+from .config import DEFAULT_CONFIG
 from .exceptions import APIError, ConfigurationError, VideoValidationError
 from .progress import print_status
 from .prompts import load_prompt_template
@@ -20,7 +21,7 @@ def build_visual_messages(
     data_url: str,
 ) -> List[Dict[str, Any]]:
     """Build OpenAI-compatible messages for a visual-mode request."""
-    prompt_type = config.get("prompt_type", "Questions and answers")
+    prompt_type = config.get("prompt_type", DEFAULT_CONFIG["prompt_type"])
     output_language = config.get("output_language")
 
     template = load_prompt_template(prompt_type)
@@ -102,7 +103,7 @@ def build_visual_payload(
     from .visual import encode_video_base64
 
     model = config.get("model", "")
-    max_output_tokens = config.get("max_output_tokens", 4096)
+    max_output_tokens = config.get("max_output_tokens", DEFAULT_CONFIG["max_output_tokens"])
 
     if _is_url_or_data_url(video_path_or_url):
         data_url = video_path_or_url

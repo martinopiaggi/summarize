@@ -30,6 +30,8 @@ def normalize_config_section(section: dict | None) -> dict:
 
 def fill_env_defaults(defaults: Dict[str, Any]) -> Dict[str, Any]:
     result = dict(defaults)
+    if cobalt_url := os.environ.get("COBALT_BASE_URL"):
+        result.setdefault("cobalt_base_url", cobalt_url)
     if _env_truthy("SUMMARIZER_KEEP_HISTORY"):
         result.setdefault("keep_history", True)
     if _env_truthy("SUMMARIZER_CACHE_PERSIST"):

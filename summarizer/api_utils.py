@@ -8,6 +8,8 @@ import json
 from datetime import datetime
 from typing import Any, Dict, List
 
+from .config import DEFAULT_CONFIG
+
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Validation constants
@@ -137,44 +139,14 @@ def build_runtime_config(
     Returns:
         Runtime configuration dictionary
     """
-    config: Dict[str, Any] = {
-        "source_url_or_path": source,
-        "type_of_source": type_of_source,
-        "use_youtube_captions": not force_download and type_of_source == "YouTube Video",
-        "transcription_method": merged.get("transcription_method", "Cloud Whisper"),
-        "whisper_model": merged.get("whisper_model", "tiny"),
-        "speed": merged.get("speed", 1.0),
-        "use_proxy": bool(merged.get("use_proxy", False)),
-        "language": merged.get("language", "auto"),
-        "output_language": merged.get("output_language", "auto"),
-        "prompt_type": merged.get("prompt_type", "Questions and answers"),
-        "chunk_size": merged.get("chunk_size", 10000),
-        "parallel_api_calls": merged.get("parallel_api_calls", 30),
-        "max_output_tokens": merged.get("max_output_tokens", 4096),
-        "cobalt_base_url": merged.get("cobalt_base_url", "http://localhost:9000"),
-        "sidecar": merged.get("sidecar"),
-        "sidecar_order": merged.get("sidecar_order"),
-        "base_url": merged.get("base_url"),
-        "model": merged.get("model"),
-        "verbose": verbose,
-        "cache_transcript": bool(merged.get("cache_transcript", True)),
-        "cache_transcript_persist": merged.get("cache_transcript_persist"),
-        "cache_transcript_dir": merged.get("cache_transcript_dir"),
-        "output_dir": merged.get("output_dir", "summaries"),
-        "visual": bool(merged.get("visual", False)),
-        "visual_input_mode": merged.get("visual_input_mode"),
-        "visual_compression": merged.get("visual_compression", "off"),
-        "visual_max_size_mb": merged.get("visual_max_size_mb"),
-        "visual_max_duration_seconds": merged.get("visual_max_duration_seconds"),
-        "visual_chunk_seconds": merged.get("visual_chunk_seconds", "auto"),
-        "visual_chunk_overlap_seconds": merged.get("visual_chunk_overlap_seconds", 0),
-    }
-
-    from summarizer.jev import JEV_DEFAULTS
-
-    config.update({key: merged.get(key, value) for key, value in JEV_DEFAULTS.items()})
-    config["jev_provider_config"] = merged.get("jev_provider_config")
-
+    config = {key: merged.get(key, default) for key, default in DEFAULT_CONFIG.items()}
+    config.update(
+        source_url_or_path=source,
+        type_of_source=type_of_source,
+        use_youtube_captions=not force_download and type_of_source == "YouTube Video",
+        verbose=verbose,
+        jev_provider_config=merged.get("jev_provider_config"),
+    )
     if merged.get("api_key"):
         config["api_key"] = merged["api_key"]
 

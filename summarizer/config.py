@@ -10,10 +10,27 @@ from .exceptions import APIKeyError, ConfigurationError
 # Load environment variables
 load_dotenv()
 
-# Default configuration
+JEV_DEFAULTS = {
+    "use_jev_prefiltering": False,
+    "jev_provider": "openrouter",
+    "jev_include": "",
+    "jev_exclude": "",
+    "jev_keep_ratio": 0.35,
+    "jev_threshold": 0.5,
+    "jev_timeout": 5.0,
+}
+
+
 DEFAULT_CONFIG = {
-    "type_of_source": "YouTube Video",
-    "use_youtube_captions": True,
+    **JEV_DEFAULTS,
+    "base_url": None,
+    "model": None,
+    "use_proxy": False,
+    "sidecar": None,
+    "sidecar_order": None,
+    "whisper_model": "tiny",
+    "output_language": "auto",
+    "output_dir": "summaries",
     "transcription_method": "Cloud Whisper",
     "speed": 1.0,
     "language": "auto",
@@ -21,8 +38,10 @@ DEFAULT_CONFIG = {
     "chunk_size": 10000,
     "parallel_api_calls": 30,
     "max_output_tokens": 4096,
-    "cobalt_base_url": os.getenv("COBALT_BASE_URL", "http://localhost:9000"),
+    "cobalt_base_url": "http://localhost:9000",
     "cache_transcript": True,
+    "cache_transcript_dir": None,
+    "cache_transcript_persist": False,
     "visual": False,
     "visual_compression": "off",
     "visual_max_size_mb": None,

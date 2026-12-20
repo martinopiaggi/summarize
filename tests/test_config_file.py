@@ -92,6 +92,19 @@ class TestYamlAliasesAndRuntimeConfig:
             merge_configs({"default_provider": "missing", "providers": {"demo": {}}}, {})
 
 
+def test_runtime_defaults_are_shared_and_unrelated_yaml_stays_out(monkeypatch):
+    from summarizer.api_utils import build_runtime_config
+    from summarizer.config import DEFAULT_CONFIG
+
+    monkeypatch.setenv("COBALT_BASE_URL", "http://cobalt:9000")
+    merged = merge_configs({"defaults": {"keep-history": True, "unknown": "ignored"}}, {})
+    runtime = build_runtime_config(merged, "source", "TXT")
+    assert runtime["cobalt_base_url"] == "http://cobalt:9000"
+    assert runtime["chunk_size"] == DEFAULT_CONFIG["chunk_size"]
+    assert runtime["parallel_api_calls"] == DEFAULT_CONFIG["parallel_api_calls"]
+    assert not ({"keep_history", "unknown", "api_key"} & runtime.keys())
+
+
 class TestUpdateConfigFile:
     YAML = (
         "# my config\n"
