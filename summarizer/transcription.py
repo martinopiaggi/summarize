@@ -2,7 +2,6 @@
 
 import os
 import re
-from typing import Optional
 
 from .exceptions import TranscriptError, APIKeyError, SummarizerError
 from .progress import ProgressSpinner, print_status

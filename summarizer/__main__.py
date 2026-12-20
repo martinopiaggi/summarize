@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 from typing import List, Optional
-from .core import main, CONFIG
+from .core import main
 from .progress import print_status
 from .config_file import (
     load_config_file,

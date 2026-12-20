@@ -5,11 +5,8 @@ the command-line interface and the FastAPI server, ensuring they stay in sync.
 """
 
 import json
-import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional
-
-from summarizer.config_file import merge_configs
+from typing import Any, Dict, List
 
 
 # ──────────────────────────────────────────────────────────────────────────────

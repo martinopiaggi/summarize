@@ -1,15 +1,13 @@
 """Visual-mode orchestration helpers for direct video-to-model pipeline."""
 
 import base64
-import html
 import json
 import os
-import re
 import subprocess
 import tempfile
 import uuid
 from typing import Dict, List, Optional, Tuple
-from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
+from urllib.parse import urlparse
 
 import requests
 
@@ -25,7 +23,6 @@ from .handlers import (
     extract_google_drive_confirm_url,
     extract_google_drive_file_id,
     is_dropbox_url,
-    is_google_drive_url,
     normalize_dropbox_url,
 )
 from .progress import ProgressSpinner, print_status
