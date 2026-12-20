@@ -83,20 +83,16 @@ def test_summary_run_attaches_complete_transcript_to_its_history_item():
     script = '''
 import streamlit as st
 from webapp.state import init_session_state
-from webapp.ui import _run_and_store
+from webapp.ui import _render_active_job, _start_job
 init_session_state({})
-class Status:
-    def update(self, **kwargs):
-        pass
-    def write(self, message):
-        pass
 sidebar = {
     "provider_config": {}, "provider": "test", "prompt_type": "Questions and answers",
     "chunk_size": 10000, "language": "auto", "output_language": "auto",
     "speed": 1.0, "transcription_method": "Cloud Whisper", "whisper_model": "tiny",
     "verbose": False,
 }
-_run_and_store("https://example.test/video", "Video", "Video URL", False, sidebar, {}, Status())
+_start_job("https://example.test/video", "Video", "Video URL", False, sidebar, {})
+_render_active_job()
 '''
     with patch("webapp.ui.run_summarization", return_value="new summary"), patch(
         "webapp.ui._lookup_cached_transcript", return_value="complete cached transcript"

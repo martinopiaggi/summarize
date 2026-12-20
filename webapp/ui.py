@@ -463,15 +463,6 @@ def _store_job_result(job, status_ctx):
     status_ctx.update(label="Complete", state="complete", expanded=False)
 
 
-def _run_and_store(source, display_name, source_type, force_download, sidebar, defaults, status_ctx, cleanup=None):
-    """Start or resume a job and persist its result. Used by tests."""
-    job = st.session_state.get("active_job") or _start_job(
-        source, display_name, source_type, force_download, sidebar, defaults, cleanup
-    )
-    _await_job(job, status_ctx)
-    _store_job_result(job, status_ctx)
-
-
 def _render_active_job():
     """The only status renderer, used for both new and resumed jobs."""
     job = st.session_state.get("active_job")

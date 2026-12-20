@@ -133,13 +133,8 @@ def test_rerun_reattaches_to_running_job_instead_of_restarting():
 import streamlit as st
 from webapp.jobs import SummarizeJob
 from webapp.state import init_session_state
-from webapp.ui import _run_and_store
+from webapp.ui import _render_active_job
 init_session_state({})
-class Status:
-    def update(self, **kwargs):
-        pass
-    def write(self, message):
-        pass
 sidebar = {
     "provider_config": {}, "provider": "test", "prompt_type": "Questions and answers",
     "chunk_size": 10000, "language": "auto", "output_language": "auto",
@@ -154,7 +149,7 @@ job.context = {
     "sidebar": sidebar, "defaults": {},
 }
 st.session_state["active_job"] = job
-_run_and_store("https://example.test/video", "Video", "Video URL", False, sidebar, {}, Status())
+_render_active_job()
 '''
     with patch("webapp.ui.run_summarization") as run, patch(
         "webapp.ui._lookup_cached_transcript", return_value="cached transcript"
