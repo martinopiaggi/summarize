@@ -8,7 +8,6 @@ import hashlib
 import os
 import tempfile
 import traceback
-from copy import deepcopy
 from datetime import datetime
 from html import escape
 from pathlib import Path
@@ -16,17 +15,18 @@ from pathlib import Path
 import streamlit as st
 import yaml
 
-from summarizer.api_utils import TEXT_EXTENSIONS
-from summarizer.config import MAX_CHUNK_SIZE, MAX_PARALLEL_CALLS, MIN_CHUNK_SIZE
+from summarizer.api_utils import TEXT_EXTENSIONS, TRANSCRIPTION_METHODS, WHISPER_MODELS
+from summarizer.config import DEFAULT_CONFIG, parse_speed, validate_limits
+from summarizer.exceptions import ConfigurationError
+from summarizer.transcript_cache import get_cached_transcript
 from summarizer.downloaders import is_youtube_url
 from summarizer.pdf import INSTALL_HINT, PdfExportError, check_settings, pdf_available, render_pdf
 from summarizer.prompts import get_available_prompts
-from summarizer.jev import JEV_DEFAULTS, enabled, supports_systemone
+from summarizer.jev import enabled, supports_systemone
 from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS, SIDECARS
 
 from webapp.clipboard import copy_to_clipboard, paste_from_clipboard_button
 from webapp.config import (
-    coerce_int,
     load_config,
     load_config_raw,
     load_pdf_settings,
@@ -43,7 +43,7 @@ from webapp.state import (
     remember_uploaded_bytes,
     remember_uploaded_file,
 )
-from webapp.summarization import run_summarization
+from webapp.summarization import job_config, run_summarization
 from webapp.theme import get_custom_css
 from webapp.tinypaste import TinypastePublishError, publish_to_tinypaste
 
@@ -80,7 +80,7 @@ def _change_theme():
 
 def _choice_index(choices, value):
     value = str(value or "").strip().lower()
-    return choices.index(value) if value in choices else 0
+    return next((i for i, choice in enumerate(choices) if choice.lower() == value), 0)
 
 
 def _save_sidebar_default(key):
@@ -91,15 +91,6 @@ def _save_sidebar_default(key):
 
 def _render_sidebar(providers, default_provider, defaults, prompt_types):
     """Draw the sidebar and return the selections the main panel needs."""
-    default_prompt = defaults.get("prompt_type", "Questions and answers")
-    default_chunk_size = defaults.get("chunk_size", 10000)
-    try:
-        default_speed = float(defaults.get("speed", 1.0))
-    except (TypeError, ValueError):
-        default_speed = 1.0
-    if default_speed <= 0:
-        default_speed = 1.0
-
     provider_names = list(providers.keys())
 
     with st.sidebar:
@@ -134,40 +125,24 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             else 0
         )
         selected_provider = st.selectbox("Provider", provider_names, index=default_idx)
-        provider_config = providers[selected_provider] if selected_provider else {}
+        settings = DEFAULT_CONFIG | defaults | providers.get(selected_provider, {})
+        try:
+            validate_limits(settings)
+            default_speed = max(0.01, parse_speed(settings["speed"]))
+        except ConfigurationError as exc:
+            st.error(str(exc))
+            default_speed = DEFAULT_CONFIG["speed"]
+        else:
+            model_short = str(settings["model"] or "n/a").split("/")[-1]
+            chunk_size = settings["chunk_size"]
+            chunk_label = f"{chunk_size / 1000:g}k chars" if chunk_size >= 1000 else f"{chunk_size} chars"
+            st.markdown(
+                f'<div class="slate"><span>{escape(model_short)}</span>'
+                f'<span>{chunk_label} · {settings["parallel_api_calls"]} parallel</span></div>',
+                unsafe_allow_html=True,
+            )
 
-        model_label = provider_config.get("model", "n/a")
-
-        # Use provider-level chunk-size if defined, else global default
-        chunk_size_override = provider_config.get("chunk_size")
-        chunk_size = coerce_int(
-            chunk_size_override if chunk_size_override is not None else default_chunk_size,
-            default_chunk_size,
-            minimum=MIN_CHUNK_SIZE,
-            maximum=MAX_CHUNK_SIZE,
-        )
-        parallel_api_calls = coerce_int(
-            provider_config.get(
-                "parallel_api_calls",
-                defaults.get("parallel_api_calls", 30),
-            ),
-            30,
-            minimum=1,
-            maximum=MAX_PARALLEL_CALLS,
-        )
-        model_short = str(model_label).split("/")[-1]
-        chunk_label = (
-            f"{chunk_size / 1000:.0f}k chars"
-            if chunk_size >= 1000
-            else f"{chunk_size} chars"
-        )
-        st.markdown(
-            f'<div class="slate"><span>{escape(model_short)}</span>'
-            f"<span>{chunk_label} · {parallel_api_calls} parallel</span></div>",
-            unsafe_allow_html=True,
-        )
-
-        # -- Style --
+        default_prompt = settings["prompt_type"]
         prompt_idx = 0
         if default_prompt in prompt_types:
             prompt_idx = prompt_types.index(default_prompt)
@@ -178,17 +153,11 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             "Language",
             options=[code for code, _ in LANGUAGES],
             format_func=lambda x: dict(LANGUAGES)[x],
-            index=0,
+            index=_choice_index([code for code, _ in LANGUAGES], settings["language"]),
         )
         output_language = st.text_input(
             "Output language",
-            value=str(
-                provider_config.get(
-                    "output_language",
-                    defaults.get("output_language", "auto"),
-                )
-                or "auto"
-            ),
+            value=str(settings["output_language"] or "auto"),
             placeholder="auto",
             help="Language for the generated summary. Use auto to leave the prompt unchanged.",
         )
@@ -197,7 +166,7 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
 
         # -- Settings (less common options) --
         with st.expander("Settings"):
-            default_verbose = bool(defaults.get("verbose", False))
+            default_verbose = bool(settings.get("verbose", False))
             verbose = st.checkbox(
                 "Verbose output",
                 value=default_verbose,
@@ -210,14 +179,14 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             )
             transcription_method = st.selectbox(
                 "Transcription",
-                ["Cloud Whisper", "Local Whisper"],
-                index=0,
+                TRANSCRIPTION_METHODS,
+                index=_choice_index(TRANSCRIPTION_METHODS, settings["transcription_method"]),
                 help="Cloud Whisper uses Groq API (free). Local Whisper runs on your machine.",
             )
             whisper_model = st.selectbox(
                 "Whisper model",
-                ["tiny", "base", "small", "medium", "large"],
-                index=0,
+                WHISPER_MODELS,
+                index=_choice_index(WHISPER_MODELS, settings["whisper_model"]),
                 help="Only used with Local Whisper. tiny=fastest, large=most accurate.",
             )
             speed = st.number_input(
@@ -234,7 +203,7 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             )
             visual = st.checkbox(
                 "Visual mode",
-                value=False,
+                value=bool(settings["visual"]),
                 help=(
                     "Send video directly to a video-capable model instead of "
                     "transcribing audio. Short-window providers use video chunks."
@@ -244,7 +213,7 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             sidecar = st.selectbox(
                 "Transcript sidecar",
                 SIDECAR_CHOICES,
-                index=_choice_index(SIDECAR_CHOICES, defaults.get("sidecar")),
+                index=_choice_index(SIDECAR_CHOICES, settings["sidecar"]),
                 format_func=lambda name: SIDECARS[name].LABEL if name in SIDECARS else "None",
                 key="sidecar",
                 on_change=_save_sidebar_default,
@@ -254,7 +223,7 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             sidecar_order = st.selectbox(
                 "Sidecar order",
                 SIDECAR_ORDERS,
-                index=_choice_index(SIDECAR_ORDERS, defaults.get("sidecar_order")),
+                index=_choice_index(SIDECAR_ORDERS, settings["sidecar_order"]),
                 format_func=lambda order: {
                     "fallback": "Fallback: when local transcription fails",
                     "first": "First: before local transcription",
@@ -267,12 +236,12 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
 
         use_jev_prefiltering = st.checkbox(
             "Use JEV prefiltering",
-            value=bool(defaults.get("use_jev_prefiltering", False)),
+            value=bool(settings["use_jev_prefiltering"]),
             help="Select original passages before summarization. The summary model and style stay unchanged.",
         )
-        jev_provider = defaults.get("jev_provider", JEV_DEFAULTS["jev_provider"])
-        jev_include = defaults.get("jev_include", "")
-        jev_exclude = defaults.get("jev_exclude", "")
+        jev_provider = settings["jev_provider"]
+        jev_include = settings["jev_include"]
+        jev_exclude = settings["jev_exclude"]
         if use_jev_prefiltering:
             jev_names = [name for name, cfg in providers.items() if supports_systemone(cfg)]
             if jev_names:
@@ -332,9 +301,7 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
 
     return {
         "provider": selected_provider,
-        "provider_config": provider_config,
         "prompt_type": prompt_type,
-        "chunk_size": chunk_size,
         "language": language,
         "output_language": output_language,
         "verbose": verbose,
@@ -359,45 +326,17 @@ def _remove_quietly(path):
         pass
 
 
-def _start_job(source, display_name, source_type, force_download, sidebar, defaults, cleanup=None):
-    """Start one pipeline with a snapshot of its settings."""
+def _start_job(source, display_name, source_type, force_download, sidebar, file_config, cleanup=None):
     if st.session_state.get("active_job") is not None:
         raise RuntimeError("A summarization is already running.")
-    sidebar, defaults = deepcopy(sidebar), deepcopy(defaults)
-
-    def _runner(status):
-        return run_summarization(
-            source,
-            sidebar["provider_config"],
-            sidebar["prompt_type"],
-            sidebar["chunk_size"],
-            force_download,
-            sidebar["language"],
-            sidebar["output_language"],
-            sidebar["speed"],
-            source_type,
-            sidebar["transcription_method"],
-            sidebar["whisper_model"],
-            sidebar["verbose"],
-            status_container=status,
-            visual=sidebar.get("visual", False),
-            use_jev_prefiltering=sidebar.get("use_jev_prefiltering"),
-            jev_provider=sidebar.get("jev_provider"),
-            jev_include=sidebar.get("jev_include"),
-            jev_exclude=sidebar.get("jev_exclude"),
-            sidecar=sidebar.get("sidecar"),
-            sidecar_order=sidebar.get("sidecar_order"),
-        )
-
+    config = job_config(source, source_type, force_download, sidebar, file_config)
     job = SummarizeJob(
-        _runner,
+        lambda status: run_summarization(config, status),
         context={
-            "source": source,
             "display_name": display_name,
-            "source_type": source_type,
-            "force_download": force_download,
-            "sidebar": sidebar,
-            "defaults": defaults,
+            "provider": sidebar["provider"],
+            "config": config,
+            "keep_history": file_config.get("defaults", {}).get("keep_history", False),
             "cleanup": cleanup,
         },
     )
@@ -428,26 +367,24 @@ def _store_job_result(job, status_ctx):
     try:
         if job.error is not None:
             raise job.error
-        sidebar = context["sidebar"]
-        defaults = context["defaults"]
+        config = context["config"]
         summary = job.result
-        add_to_history(context["display_name"], sidebar["provider"], sidebar["prompt_type"], summary)
+        add_to_history(context["display_name"], context["provider"], config["prompt_type"], summary)
         st.session_state.current_summary = summary
-        st.session_state.current_transcript = _lookup_cached_transcript(
-            context["source"], context["source_type"], sidebar, context["force_download"]
+        st.session_state.current_transcript = (
+            get_cached_transcript(config)[0]
+            if config["cache_transcript"] and not config["visual"] else None
         )
         st.session_state.current_meta = {
             "source": context["display_name"],
-            "style": sidebar["prompt_type"],
-            "model": (sidebar.get("provider_config") or {}).get("model"),
+            "style": config["prompt_type"],
+            "model": config.get("model"),
         }
         st.session_state.history[0]["transcript"] = st.session_state.current_transcript
         st.session_state.history[0]["meta"] = st.session_state.current_meta
         st.session_state.show_history_item = None
-        if defaults.get("keep_history"):
-            save_summary_to_disk(
-                context["display_name"], summary, defaults.get("output_dir", "summaries")
-            )
+        if context["keep_history"]:
+            save_summary_to_disk(context["display_name"], summary, config["output_dir"])
     finally:
         st.session_state["active_job"] = None
     # No UI calls until the result is stored: they can interrupt for a rerun.
@@ -471,7 +408,7 @@ def _render_active_job():
                 st.code(job.traceback_text or traceback.format_exc())
 
 
-def _render_url_tab(sidebar, defaults):
+def _render_url_tab(sidebar, file_config):
     col1, col2 = st.columns([4, 1])
     with col1:
         video_url = st.text_input(
@@ -490,7 +427,10 @@ def _render_url_tab(sidebar, defaults):
             st.warning("URL must start with http or https")
             return
         source_type = "YouTube Video" if is_youtube_url(video_url) else "Video URL"
-        _start_job(video_url, video_url, source_type, sidebar["force_download"], sidebar, defaults)
+        try:
+            _start_job(video_url, video_url, source_type, sidebar["force_download"], sidebar, file_config)
+        except ConfigurationError as exc:
+            st.error(str(exc))
 
     st.markdown(
         '<p class="composer-note">YouTube, X, TikTok, Instagram, Reddit, '
@@ -533,7 +473,7 @@ def _consume_clipboard_paste():
     st.session_state[CLIPBOARD_NOTICE_KEY] = _paste_notice(previous, text)
 
 
-def _render_file_tab(sidebar, defaults):
+def _render_file_tab(sidebar, file_config):
     # Paste first, full width, so it lines up with the uploader box below
     # instead of floating beside it at a different height. The status line
     # inside the button block carries the paste confirmation across reruns.
@@ -601,29 +541,12 @@ def _render_file_tab(sidebar, defaults):
             _start_job(
                 tmp_path, uploaded_state["name"],
                 "TXT" if is_text_file else "Local File", not is_text_file,
-                sidebar, defaults, cleanup=lambda: _remove_quietly(tmp_path),
+                sidebar, file_config, cleanup=lambda: _remove_quietly(tmp_path),
             )
         except Exception as e:
             if tmp_path:
                 _remove_quietly(tmp_path)
             st.error(f"Error: {e}")
-
-
-def _runtime_args(source, source_type, sidebar, force_download):
-    return (
-        source, sidebar["provider_config"], sidebar["prompt_type"], sidebar["chunk_size"],
-        force_download, sidebar["language"], sidebar["output_language"], sidebar["speed"],
-        source_type, sidebar["transcription_method"], sidebar["whisper_model"], sidebar["verbose"],
-    )
-
-
-def _lookup_cached_transcript(source, source_type, sidebar, force_download):
-    from summarizer.transcript_cache import get_cached_transcript
-    from webapp.summarization import build_runtime_config
-
-    config = build_runtime_config(*_runtime_args(source, source_type, sidebar, force_download))
-    transcript, _, _ = get_cached_transcript(config)
-    return transcript
 
 
 def _print_pdf_button(content, file_type, meta):
@@ -755,12 +678,14 @@ def main():
     )
 
     # Re-read config every run so EDIT CONFIG changes apply immediately.
-    providers, default_provider, defaults = load_config()
-    init_session_state(defaults)
+    file_config = load_config()
+    init_session_state(file_config["defaults"])
     st.markdown(get_custom_css(st.session_state.theme), unsafe_allow_html=True)
 
     prompt_types = get_available_prompts()
-    sidebar = _render_sidebar(providers, default_provider, defaults, prompt_types)
+    sidebar = _render_sidebar(
+        file_config["providers"], file_config.get("default_provider"), file_config["defaults"], prompt_types
+    )
 
     # -- Main area --
     st.markdown(
@@ -773,9 +698,9 @@ def main():
 
     tab_url, tab_file = st.tabs(["URL", "File"])
     with tab_url:
-        _render_url_tab(sidebar, defaults)
+        _render_url_tab(sidebar, file_config)
     with tab_file:
-        _render_file_tab(sidebar, defaults)
+        _render_file_tab(sidebar, file_config)
 
     # Stable location on every run; never create status panels inside tabs.
     with st.container(key="processing_status"):

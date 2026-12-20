@@ -66,12 +66,7 @@ from webapp.jobs import SummarizeJob
 from webapp.state import init_session_state
 from webapp.ui import _render_file_tab, _render_url_tab
 init_session_state({})
-sidebar = {
-    "provider_config": {}, "provider": "test", "prompt_type": "Questions and answers",
-    "chunk_size": 10000, "language": "auto", "output_language": "auto",
-    "speed": 1.0, "transcription_method": "Cloud Whisper", "whisper_model": "tiny",
-    "verbose": False,
-}
+sidebar = {"provider": "test", "verbose": False}
 job = SummarizeJob(lambda status: "done")
 job.wait(5)
 st.session_state["active_job"] = job
@@ -134,25 +129,17 @@ import streamlit as st
 from webapp.jobs import SummarizeJob
 from webapp.state import init_session_state
 from webapp.ui import _render_active_job
+from webapp.summarization import job_config
 init_session_state({})
-sidebar = {
-    "provider_config": {}, "provider": "test", "prompt_type": "Questions and answers",
-    "chunk_size": 10000, "language": "auto", "output_language": "auto",
-    "speed": 1.0, "transcription_method": "Cloud Whisper", "whisper_model": "tiny",
-    "verbose": False,
-}
+config = job_config("video", "Video URL", False, {"verbose": False}, {})
 job = SummarizeJob(lambda status: "reattached summary")
 job.wait(5)
-job.context = {
-    "source": "https://example.test/video", "display_name": "Video",
-    "source_type": "Video URL", "force_download": False,
-    "sidebar": sidebar, "defaults": {},
-}
+job.context = {"provider": "test", "config": config, "display_name": "Video", "keep_history": False}
 st.session_state["active_job"] = job
 _render_active_job()
 '''
     with patch("webapp.ui.run_summarization") as run, patch(
-        "webapp.ui._lookup_cached_transcript", return_value="cached transcript"
+        "webapp.ui.get_cached_transcript", return_value=("cached transcript", "key", "memory")
     ):
         app = AppTest.from_string(script).run()
     assert not app.exception

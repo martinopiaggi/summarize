@@ -216,15 +216,19 @@ def test_cli_toggle_preserves_yaml_default(monkeypatch, flags, expected):
 
 
 def test_streamlit_adapter_forwards_openrouter():
-    from webapp.summarization import run_summarization
+    from unittest.mock import Mock
+    from webapp.summarization import job_config, run_summarization
 
-    with patch("webapp.summarization.load_config", return_value=({"openrouter": OPENROUTER}, "", {})), patch("summarizer.core.main", return_value="summary") as main:
-        result = run_summarization(
-            "source", {"base_url": "https://summary", "model": "summary", "api_key": "summary-key"},
-            "Questions and answers", 10000, False, "auto", "auto", 1.0,
-            use_jev_prefiltering=True, jev_provider="openrouter",
-            jev_include="X", jev_exclude="Sponsorship",
-        )
+    file_config = {"providers": {
+        "openrouter": OPENROUTER,
+        "summary": {"base_url": "https://summary", "model": "summary", "api_key": "summary-key"},
+    }}
+    sidebar = {
+        "provider": "summary", "use_jev_prefiltering": True, "jev_provider": "openrouter",
+        "jev_include": "X", "jev_exclude": "Sponsorship", "verbose": False,
+    }
+    with patch("summarizer.core.main", return_value="summary") as main:
+        result = run_summarization(job_config("source", "TXT", False, sidebar, file_config), Mock())
     config = main.call_args.args[0]
     assert result == "summary"
     assert config["jev_provider"] == "openrouter"

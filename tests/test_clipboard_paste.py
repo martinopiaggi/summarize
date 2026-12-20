@@ -26,12 +26,7 @@ from webapp.state import init_session_state
 from webapp.ui import _render_file_tab
 init_session_state({})
 st.session_state.theme = "dark"
-sidebar = {
-    "provider_config": {}, "provider": "test", "prompt_type": "Questions and answers",
-    "chunk_size": 10000, "language": "auto", "output_language": "auto",
-    "speed": 1.0, "transcription_method": "Cloud Whisper", "whisper_model": "tiny",
-    "verbose": False,
-}
+sidebar = {"provider": "test", "verbose": False}
 _render_file_tab(sidebar, {})
 '''
 

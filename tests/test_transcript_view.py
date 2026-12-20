@@ -12,13 +12,7 @@ from webapp.state import init_session_state
 from webapp.ui import _render_file_tab, _render_summary_panel, _render_url_tab
 init_session_state({})
 st.session_state.theme = "system"
-sidebar = {
-    "provider_config": {"base_url": "https://summary", "model": "summary"},
-    "prompt_type": "Questions and answers", "chunk_size": 10000,
-    "force_download": False, "language": "auto", "output_language": "auto",
-    "speed": 1.0, "transcription_method": "Cloud Whisper", "whisper_model": "tiny",
-    "verbose": False, "visual": False,
-}
+sidebar = {"provider": "test", "force_download": False, "verbose": False}
 if st.session_state.get("seed_summary"):
     st.session_state.current_summary = "Summary text"
     st.session_state.current_transcript = "00:00:00 cached transcript"
@@ -85,20 +79,20 @@ import streamlit as st
 from webapp.state import init_session_state
 from webapp.ui import _render_active_job, _start_job
 init_session_state({})
-sidebar = {
-    "provider_config": {}, "provider": "test", "prompt_type": "Questions and answers",
-    "chunk_size": 10000, "language": "auto", "output_language": "auto",
-    "speed": 1.0, "transcription_method": "Cloud Whisper", "whisper_model": "tiny",
-    "verbose": False,
-}
-_start_job("https://example.test/video", "Video", "Video URL", False, sidebar, {})
+sidebar = {"provider": "test", "verbose": False}
+file_config = {"providers": {"test": {"chunk-size": 500}}}
+_start_job("https://example.test/video", "Video", "Video URL", False, sidebar, file_config)
+file_config["providers"]["test"]["chunk-size"] = 9999
 _render_active_job()
 '''
-    with patch("webapp.ui.run_summarization", return_value="new summary"), patch(
-        "webapp.ui._lookup_cached_transcript", return_value="complete cached transcript"
-    ):
+    with patch("webapp.ui.run_summarization", return_value="new summary") as run, patch(
+        "webapp.ui.get_cached_transcript", return_value=("complete cached transcript", "k", "memory")
+    ) as cache:
         app = AppTest.from_string(script).run()
     assert not app.exception
+    config = run.call_args.args[0]
+    assert config["chunk_size"] == 500
+    cache.assert_called_once_with(config)
     assert app.session_state.current_summary == "new summary"
     assert app.session_state.current_transcript == "complete cached transcript"
     assert app.session_state.history[0]["transcript"] == "complete cached transcript"

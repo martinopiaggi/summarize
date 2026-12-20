@@ -1,101 +1,37 @@
-"""YAML config loading, saving, and normalization helpers.
-
-Public surface:
-    CONFIG_PATH
-    coerce_int
-    load_config, get_cobalt_url, load_pdf_settings
-    load_config_raw, save_config_raw
-"""
-
-import os
 from pathlib import Path
 
-import yaml
-
-from summarizer.config_file import update_config_file
+from summarizer.config_file import load_config_file, update_config_file
 from summarizer.runtime_env import fill_env_defaults, normalize_config_section
 
 CONFIG_PATH = Path.cwd() / "summarizer.yaml"
 
 
-def coerce_int(value, fallback, minimum=None, maximum=None):
-    """Convert a value to int with optional bounds."""
-    try:
-        result = int(value)
-    except (TypeError, ValueError):
-        result = int(fallback)
-
-    if minimum is not None and result < minimum:
-        result = minimum
-    if maximum is not None and result > maximum:
-        result = maximum
-    return result
-
-
-def _get_config_path():
-    """Return the active config path."""
-    return CONFIG_PATH
-
-
 def load_config():
-    """Load config from YAML.
-
-    Returns ``(providers, default_provider, defaults)`` where ``defaults``
-    is a normalized dict with snake_case keys.
-    """
-    if CONFIG_PATH.exists():
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f) or {}
-            defaults = fill_env_defaults(normalize_config_section(config.get("defaults")))
-            providers = {
-                name: normalize_config_section(provider_cfg)
-                for name, provider_cfg in (config.get("providers", {}) or {}).items()
-            }
-            return (
-                providers,
-                config.get("default_provider", ""),
-                defaults,
-            )
-    return (
-        {
-            "gemini": {
-                "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-                "model": "gemini-3.5-flash-lite",
-            }
-        },
-        "gemini",
-        fill_env_defaults({}),
-    )
-
-
-def get_cobalt_url():
-    """Resolve Cobalt URL. Environment variable wins, then YAML, then default."""
-    env_url = os.environ.get("COBALT_BASE_URL")
-    if env_url:
-        return env_url
-    if CONFIG_PATH.exists():
-        with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f) or {}
-            defaults = normalize_config_section(config.get("defaults", {}))
-            url = defaults.get("cobalt_base_url")
-            if url:
-                return url
-    return "http://localhost:9000"
+    config = load_config_file(CONFIG_PATH)
+    if not CONFIG_PATH.exists():
+        config = {
+            "default_provider": "gemini",
+            "providers": {
+                "gemini": {
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+                    "model": "gemini-3.5-flash-lite",
+                }
+            },
+        }
+    config["defaults"] = fill_env_defaults(normalize_config_section(config.get("defaults")))
+    config["providers"] = {
+        name: normalize_config_section(settings)
+        for name, settings in (config.get("providers") or {}).items()
+    }
+    return config
 
 
 def load_pdf_settings():
-    """The pdf: block of summarizer.yaml (paper, margins, fonts), or None."""
-    if not CONFIG_PATH.exists():
-        return None
-    config = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8")) or {}
-    return config.get("pdf") if isinstance(config, dict) else None
+    return load_config_file(CONFIG_PATH).get("pdf")
 
 
 def load_config_raw():
-    path = _get_config_path()
-    if path.exists():
-        return path.read_text(encoding="utf-8")
-    return ""
+    return CONFIG_PATH.read_text(encoding="utf-8") if CONFIG_PATH.exists() else ""
 
 
 def save_config_raw(content: str):

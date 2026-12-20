@@ -147,8 +147,8 @@ from webapp.ui import _render_sidebar
 import streamlit as st
 st.session_state.setdefault("theme", "system")
 st.session_state.setdefault("history", [])
-providers, default, defaults = load_config()
-_render_sidebar(providers, default, defaults, ["Questions and answers"])
+config = load_config()
+_render_sidebar(config["providers"], config.get("default_provider"), config["defaults"], ["Questions and answers"])
 """
     order = lambda app: next(box for box in app.selectbox if box.label == "Sidecar order")
 
