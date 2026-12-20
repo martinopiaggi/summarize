@@ -4,7 +4,7 @@ import os
 import tempfile
 import time
 import uuid
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 from ..exceptions import AudioProcessingError, TranscriptError
@@ -266,14 +266,13 @@ class YtdlpDownloader(BaseDownloader):
             )
             raise AudioProcessingError(f"yt-dlp download failed: {str(e)}")
 
-    def _download_raw_video(
+    def download_video(
         self,
         url: str,
         temp_dir: Optional[str] = None,
         verbose: bool = False,
         use_proxy: bool = False,
-    ) -> Tuple[str, Dict[str, Any]]:
-        """Download video+audio. Returns (video_path, info_dict)."""
+    ) -> str:
         yt_dlp = _load_ytdlp()
         temp_root = temp_dir or tempfile.gettempdir()
         temp_name = f"ytdlp_video_{uuid.uuid4().hex}"
@@ -284,73 +283,20 @@ class YtdlpDownloader(BaseDownloader):
         ydl_opts["outtmpl"] = temp_template
         _apply_common_options(ydl_opts, url, use_proxy, verbose)
 
-        spinner = ProgressSpinner("Downloading video with yt-dlp", verbose)
-        produced_files = []
         try:
             print_status("Downloading video with yt-dlp", "PROCESSING", verbose)
-            spinner.start()
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                info = ydl.extract_info(url, download=True) or {}
-            spinner.stop()
+            with ProgressSpinner("Downloading video with yt-dlp", verbose):
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.extract_info(url, download=True)
 
             produced_files = _find_produced_files(temp_root, temp_name)
             if not produced_files:
                 raise TranscriptError("yt-dlp finished but produced no file")
 
-            video_path = max(produced_files, key=lambda p: os.path.getsize(p))
+            video_path = max(produced_files, key=os.path.getsize)
+            _cleanup(path for path in produced_files if path != video_path)
             print_status("yt-dlp video ready", "SUCCESS", verbose)
-            return video_path, info
-        except Exception as e:
-            spinner.stop()
-            _cleanup(produced_files + _find_produced_files(temp_root, temp_name))
-            raise AudioProcessingError(f"yt-dlp video download failed: {str(e)}")
-        finally:
-            # Cleanup produced files except the largest (video)
-            if produced_files:
-                video_path = max(produced_files, key=lambda p: os.path.getsize(p))
-                _cleanup(path for path in produced_files if path != video_path)
-
-    def download_video(
-        self,
-        url: str,
-        temp_dir: Optional[str] = None,
-        verbose: bool = False,
-        use_proxy: bool = False,
-    ) -> str:
-        video_path, _ = self._download_raw_video(url, temp_dir, verbose, use_proxy)
-        return video_path
-
-    def download_with_metadata(
-        self,
-        url: str,
-        temp_dir: Optional[str] = None,
-        verbose: bool = False,
-        audio_speed: float = 1.0,
-        use_proxy: bool = False,
-    ) -> Dict[str, Optional[str]]:
-        video_path, info = self._download_raw_video(url, temp_dir, verbose, use_proxy)
-        temp_root = temp_dir or tempfile.gettempdir()
-        temp_name = os.path.splitext(os.path.basename(video_path))[0]
-        processed_audio = os.path.join(temp_root, f"{temp_name}_processed.mp3")
-
-        spinner = ProgressSpinner("Extracting audio track", verbose)
-        try:
-            spinner.start()
-            process_audio_file(video_path, processed_audio, playback_speed=audio_speed)
-            spinner.stop()
-            print_status("yt-dlp audio + video ready", "SUCCESS", verbose)
-
-            return {
-                "audio_path": processed_audio,
-                "video_path": video_path,
-                "caption": (info.get("description") or "").strip() or None,
-                "title": (info.get("title") or "").strip() or None,
-                "duration": info.get("duration"),
-            }
-        except Exception as e:
-            spinner.stop()
-            if os.path.exists(processed_audio):
-                os.remove(processed_audio)
-            raise AudioProcessingError(
-                f"yt-dlp audio extraction failed: {str(e)}"
-            )
+            return video_path
+        except Exception as exc:
+            _cleanup(_find_produced_files(temp_root, temp_name))
+            raise AudioProcessingError(f"yt-dlp video download failed: {exc}") from exc
