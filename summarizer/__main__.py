@@ -5,6 +5,7 @@ import os
 import sys
 from pathlib import Path
 from typing import List, Optional
+from .config import parse_speed
 from .core import main
 from .progress import print_status
 from .config_file import (
@@ -532,12 +533,9 @@ def cli():
             sys.exit(1)
 
     try:
-        speed = float(merged.get("speed", 1.0))
-    except (TypeError, ValueError):
-        print_status("--speed must be a positive number", "ERROR", True)
-        sys.exit(1)
-    if speed <= 0:
-        print_status("--speed must be greater than 0", "ERROR", True)
+        speed = parse_speed(merged["speed"])
+    except ConfigurationError as exc:
+        print_status(f"--{exc}", "ERROR", True)
         sys.exit(1)
 
     if verbose:

@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from .config import parse_speed
 from .downloaders import DownloadManager
 from .exceptions import (
     AudioProcessingError,
@@ -19,6 +20,7 @@ from .exceptions import (
     VisualModeError,
 )
 from .handlers import (
+    audio_tempo_filter,
     build_google_drive_download_url,
     extract_google_drive_confirm_url,
     extract_google_drive_file_id,
@@ -86,7 +88,7 @@ def resolve_visual_url(config: Dict, profile: Optional[Dict] = None) -> Optional
         )
 
     # URL passthrough cannot apply speed preprocessing; fall back to download path.
-    if _build_speed_filters(_get_speed(config)):
+    if audio_tempo_filter(config.get("speed", 1.0)):
         print_status(
             "Non-default speed requires base64 mode; downloading video for preprocessing",
             "INFO",
@@ -396,40 +398,9 @@ def _get_visual_overlap_seconds(config: Dict, chunk_seconds: float) -> float:
     return overlap_seconds
 
 
-def _get_speed(config: Dict) -> float:
-    """Return the configured playback speed."""
-    raw = config.get("speed", 1.0)
-    try:
-        speed = float(raw)
-    except (TypeError, ValueError):
-        raise AudioProcessingError("speed must be a positive number")
-    if speed <= 0:
-        raise AudioProcessingError("speed must be greater than 0")
-    return speed
-
-
 def _build_speed_filters(speed: float) -> List[str]:
-    """Build ffmpeg filter strings for speeding up video and audio."""
-    if abs(speed - 1.0) < 1e-9:
-        return []
-
-    # setpts changes video frame timestamps; atempo changes audio tempo.
-    # atempo accepts 0.5..2.0 per stage, so chain stages for larger ranges.
-    tempo_stages = []
-    remaining = speed
-    while remaining > 2.0:
-        tempo_stages.append(2.0)
-        remaining /= 2.0
-    while remaining < 0.5:
-        tempo_stages.append(0.5)
-        remaining /= 0.5
-    if abs(remaining - 1.0) > 1e-9:
-        tempo_stages.append(remaining)
-
-    filters = [f"setpts=PTS/{speed:g}"]
-    if tempo_stages:
-        filters.append(",".join(f"atempo={stage:g}" for stage in tempo_stages))
-    return filters
+    tempo = audio_tempo_filter(speed)
+    return [f"setpts=PTS/{speed:g}", tempo] if tempo else []
 
 
 def _append_audio_encode_options(
@@ -581,8 +552,7 @@ def normalize_video(video_path: str, profile: Dict, config: Dict) -> str:
         Path to the normalized video (may be the same as input).
     """
     verbose = config.get("verbose", False)
-    speed = _get_speed(config)
-    speed_filters = _build_speed_filters(speed)
+    speed_filters = _build_speed_filters(parse_speed(config.get("speed", 1.0)))
     probe = probe_video(video_path)
     container = probe.get("container", "")
     supported_formats = profile.get("supported_mime_types") or profile.get("formats", set())

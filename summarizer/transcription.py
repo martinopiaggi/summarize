@@ -3,6 +3,7 @@
 import os
 import re
 
+from .config import parse_speed
 from .exceptions import TranscriptError, APIKeyError, SummarizerError
 from .progress import ProgressSpinner, print_status
 from .handlers import get_handler, is_dropbox_url, is_google_drive_url
@@ -323,12 +324,7 @@ def _fetch_local_transcript(config: dict) -> str:
             raise TranscriptError("Text file is empty")
         return text
 
-    try:
-        speed = float(config.get("speed", 1.0))
-    except (TypeError, ValueError):
-        raise TranscriptError("speed must be a positive number")
-    if speed <= 0:
-        raise TranscriptError("speed must be greater than 0")
+    speed = parse_speed(config.get("speed", 1.0))
 
     if is_dropbox_url(source_path):
         handler = get_handler(

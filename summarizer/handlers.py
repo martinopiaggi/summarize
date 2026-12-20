@@ -8,6 +8,7 @@ from typing import Tuple, Optional, List
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 import requests
 
+from .config import parse_speed
 from .exceptions import SourceNotFoundError, UnsupportedSourceError, AudioProcessingError
 from .proxy import get_proxies, should_proxy_url
 
@@ -144,35 +145,28 @@ def convert_to_wav(input_path: str, output_wav: str, ffmpeg_args: Optional[List[
         raise AudioProcessingError(f"Failed to convert audio: {e.stderr.decode() if e.stderr else str(e)}")
 
 
+def audio_tempo_filter(playback_speed: float) -> str:
+    remaining = parse_speed(playback_speed)
+    # Keep every atempo stage in FFmpeg's 0.5–2.0 range.
+    stages = []
+    while remaining > 2.0:
+        stages.append("atempo=2")
+        remaining /= 2.0
+    while remaining < 0.5:
+        stages.append("atempo=0.5")
+        remaining *= 2.0
+    if abs(remaining - 1.0) > 1e-9:
+        stages.append(f"atempo={remaining:g}")
+    return ",".join(stages)
+
+
 def process_audio_file(
     input_path: str, output_path: str, playback_speed: float = 1.0
 ) -> None:
-    """Convert audio to MP3 with reduced quality for API limits."""
-    try:
-        speed = float(playback_speed)
-    except (TypeError, ValueError):
-        raise AudioProcessingError("Audio speed must be a number")
-    if speed <= 0:
-        raise AudioProcessingError("Audio speed must be greater than 0")
-
-    # ffmpeg atempo accepts 0.5..2.0 per stage; chain stages for any positive speed.
-    tempo_stages = []
-    remaining = speed
-    while remaining > 2.0:
-        tempo_stages.append(2.0)
-        remaining /= 2.0
-    while remaining < 0.5:
-        tempo_stages.append(0.5)
-        remaining /= 0.5
-    if abs(remaining - 1.0) > 1e-9:
-        tempo_stages.append(remaining)
-
-    command = [
-        'ffmpeg', '-y', '-i', input_path,
-    ]
-    if tempo_stages:
-        atempo_filter = ",".join(f"atempo={stage:g}" for stage in tempo_stages)
-        command.extend(['-filter:a', atempo_filter])
+    tempo = audio_tempo_filter(playback_speed)
+    command = ["ffmpeg", "-y", "-i", input_path]
+    if tempo:
+        command.extend(["-filter:a", tempo])
     command.extend([
         '-ar', '8000',
         '-ac', '1',

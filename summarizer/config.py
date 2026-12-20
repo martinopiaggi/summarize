@@ -1,5 +1,6 @@
 """Configuration management for the summarizer package."""
 
+import math
 import os
 import re
 from typing import Dict, Iterable, Tuple
@@ -174,6 +175,16 @@ def get_api_key(cfg: Dict) -> str:
         )
 
     return matched_key
+
+
+def parse_speed(value) -> float:
+    try:
+        speed = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ConfigurationError("speed must be a positive number") from exc
+    if not math.isfinite(speed) or speed <= 0:
+        raise ConfigurationError("speed must be finite and greater than 0")
+    return speed
 
 
 def validate_config(cfg: Dict) -> None:
