@@ -394,6 +394,7 @@ def get_handler(
     source_path: str,
     audio_speed: float = 1.0,
     use_proxy: bool = False,
+    temp_dir: Optional[str] = None,
 ) -> VideoSourceHandler:
     """
     Get the appropriate handler for a source type.
@@ -416,4 +417,4 @@ def get_handler(
             f"Available types: {available}"
         )
         
-    return handler_class(source_path, audio_speed=audio_speed, use_proxy=use_proxy)
+    return handler_class(source_path, temp_dir=temp_dir, audio_speed=audio_speed, use_proxy=use_proxy)

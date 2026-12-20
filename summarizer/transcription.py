@@ -2,6 +2,7 @@
 
 import os
 import re
+from tempfile import TemporaryDirectory
 
 from .config import parse_speed
 from .exceptions import TranscriptError, APIKeyError, SummarizerError
@@ -327,134 +328,39 @@ def _fetch_local_transcript(config: dict) -> str:
     speed = parse_speed(config.get("speed", 1.0))
 
     if is_dropbox_url(source_path):
-        handler = get_handler(
-            "Dropbox Video Link",
-            source_path,
-            audio_speed=speed,
-            use_proxy=use_proxy,
-        )
-        audio_path, should_delete = handler.get_processed_audio()
-        try:
-            return transcribe_audio(
-                audio_path,
-                transcription_method,
-                verbose,
-                whisper_model,
-                language,
-            )
-        finally:
-            if should_delete and os.path.exists(audio_path):
-                os.remove(audio_path)
+        source_type = "Dropbox Video Link"
+    elif is_google_drive_url(source_path):
+        source_type = "Google Drive Video Link"
 
-    if is_google_drive_url(source_path):
-        handler = get_handler(
-            "Google Drive Video Link",
-            source_path,
-            audio_speed=speed,
-            use_proxy=use_proxy,
-        )
-        audio_path, should_delete = handler.get_processed_audio()
-        try:
-            return transcribe_audio(
-                audio_path,
-                transcription_method,
-                verbose,
-                whisper_model,
-                language,
-            )
-        finally:
-            if should_delete and os.path.exists(audio_path):
-                os.remove(audio_path)
-
-    if source_type == "YouTube Video":
-        if is_youtube_url(source_path) and config.get("use_youtube_captions", True):
-            # Captions are text and cannot be sped up. When a non-default speed is
-            # requested, skip the caption path and download audio so the speed
-            # setting is actually honored.
-            if abs(speed - 1.0) >= 1e-9:
-                print_status(
-                    "Skipping captions because playback speed is set; "
-                    "downloading audio instead",
-                    "INFO",
-                    verbose,
+    if (
+        source_type == "YouTube Video"
+        and is_youtube_url(source_path)
+        and config.get("use_youtube_captions", True)
+    ):
+        if abs(speed - 1.0) >= 1e-9:
+            print_status("Skipping captions to apply playback speed", "INFO", verbose)
+        else:
+            print_status("Attempting YouTube captions", "INFO", verbose)
+            try:
+                return get_youtube_transcript(
+                    extract_youtube_id(source_path), language, verbose, use_proxy=use_proxy
                 )
-            else:
-                video_id = extract_youtube_id(source_path)
-                print_status("Attempting YouTube captions", "INFO", verbose)
-                if use_proxy:
-                    print_status("Proxy enabled for caption fetch", "INFO", verbose)
-                try:
-                    return get_youtube_transcript(
-                        video_id,
-                        language,
-                        verbose,
-                        use_proxy=use_proxy,
-                    )
-                except TranscriptError as e:
-                    print_status(f"Captions failed: {e}", "WARNING", verbose)
-                    print_status(
-                        "Falling back to audio download + transcription", "PROCESSING", verbose
-                    )
+            except TranscriptError as exc:
+                print_status(f"Captions failed: {exc}", "WARNING", verbose)
+                print_status("Falling back to audio transcription", "PROCESSING", verbose)
 
-        if use_proxy:
-            print_status("Proxy enabled for audio download", "INFO", verbose)
-        audio_path = DownloadManager(config.get("cobalt_base_url")).download_audio(
-            source_path,
-            verbose=verbose,
-            audio_speed=speed,
-            use_proxy=use_proxy,
-        )
-        try:
-            return transcribe_audio(
-                audio_path,
-                transcription_method,
-                verbose,
-                whisper_model,
-                language,
+    with TemporaryDirectory(prefix="summarizer_") as temp_dir:
+        if source_type in ("YouTube Video", "Video URL"):
+            audio_path = DownloadManager(config.get("cobalt_base_url")).download_audio(
+                source_path, temp_dir=temp_dir, verbose=verbose,
+                audio_speed=speed, use_proxy=use_proxy,
             )
-        finally:
-            if os.path.exists(audio_path):
-                os.remove(audio_path)
-
-    if source_type in ("Local File", "Google Drive Video Link", "Dropbox Video Link"):
-        handler = get_handler(
-            source_type,
-            source_path,
-            audio_speed=speed,
-            use_proxy=use_proxy,
-        )
-        audio_path, should_delete = handler.get_processed_audio()
-        try:
-            return transcribe_audio(
-                audio_path,
-                transcription_method,
-                verbose,
-                whisper_model,
-                language,
+        elif source_type in ("Local File", "Google Drive Video Link", "Dropbox Video Link"):
+            handler = get_handler(
+                source_type, source_path, temp_dir=temp_dir, audio_speed=speed, use_proxy=use_proxy
             )
-        finally:
-            if should_delete and os.path.exists(audio_path):
-                os.remove(audio_path)
+            audio_path, _ = handler.get_processed_audio()
+        else:
+            raise TranscriptError(f"Unknown source type: {source_type}")
 
-    if source_type == "Video URL":
-        if use_proxy:
-            print_status("Proxy enabled for video URL download", "INFO", verbose)
-        audio_path = DownloadManager(config.get("cobalt_base_url")).download_audio(
-            source_path,
-            verbose=verbose,
-            audio_speed=speed,
-            use_proxy=use_proxy,
-        )
-        try:
-            return transcribe_audio(
-                audio_path,
-                transcription_method,
-                verbose,
-                whisper_model,
-                language,
-            )
-        finally:
-            if os.path.exists(audio_path):
-                os.remove(audio_path)
-
-    raise TranscriptError(f"Unknown source type: {source_type}")
+        return transcribe_audio(audio_path, transcription_method, verbose, whisper_model, language)

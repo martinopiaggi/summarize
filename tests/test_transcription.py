@@ -1,10 +1,35 @@
 """Tests for transcript fetching behavior."""
 
+from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 import pytest
 
+from summarizer.exceptions import TranscriptError
 from summarizer.transcription import _fetch_transcript
+
+
+@pytest.mark.parametrize("source_type", ["YouTube Video", "Video URL"])
+def test_failed_transcription_cleans_job_directory(source_type):
+    def download(url, *, temp_dir, **kwargs):
+        path = Path(temp_dir, "audio.mp3")
+        path.write_bytes(b"mp3")
+        return str(path)
+
+    config = {
+        "type_of_source": source_type, "source_url_or_path": "https://youtu.be/9bZkp7q19f0",
+        "transcription_method": "Local Whisper", "language": "it", "whisper_model": "base",
+    }
+    with patch("summarizer.transcription.get_youtube_transcript", side_effect=TranscriptError("no captions")) as captions, \
+         patch("summarizer.transcription.DownloadManager.download_audio", side_effect=download), \
+         patch("summarizer.transcription.transcribe_audio", side_effect=TranscriptError("failed")) as transcribe:
+        with pytest.raises(TranscriptError, match="failed"):
+            _fetch_transcript(config)
+
+    assert captions.called == (source_type == "YouTube Video")
+    path = transcribe.call_args.args[0]
+    transcribe.assert_called_once_with(path, "Local Whisper", False, "base", "it")
+    assert not Path(path).parent.exists()
 
 
 class TestFetchTranscriptCaptions:
