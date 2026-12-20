@@ -9,6 +9,7 @@ _CONFIG_KEY_ALIASES = {
     "parallel_calls": "parallel_api_calls",
     "max_tokens": "max_output_tokens",
     "cobalt_url": "cobalt_base_url",
+    "transcription": "transcription_method",
 }
 
 

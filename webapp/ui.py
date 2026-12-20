@@ -16,6 +16,7 @@ from pathlib import Path
 import streamlit as st
 import yaml
 
+from summarizer.api_utils import TEXT_EXTENSIONS
 from summarizer.downloaders import is_youtube_url
 from summarizer.pdf import INSTALL_HINT, PdfExportError, check_settings, pdf_available, render_pdf
 from summarizer.prompts import get_available_prompts
@@ -60,16 +61,7 @@ LANGUAGES = [
     ("ko", "Korean"),
 ]
 
-# Text-based extensions that should be read directly (no audio processing)
-TEXT_EXTENSIONS = {
-    ".txt", ".md", ".vtt", ".srt", ".csv",
-    ".log", ".rst", ".html", ".xml", ".json",
-}
-
-_UPLOAD_TYPES = [
-    "mp4", "mp3", "wav", "m4a", "webm",
-    "txt", "md", "vtt", "srt", "csv", "log", "rst", "html", "xml", "json",
-]
+_UPLOAD_TYPES = ["mp4", "mp3", "wav", "m4a", "webm", *sorted(ext[1:] for ext in TEXT_EXTENSIONS)]
 
 # Hidden transport input that the FILE-tab clipboard button writes into.
 CLIPBOARD_PASTE_KEY = "clipboard_paste"

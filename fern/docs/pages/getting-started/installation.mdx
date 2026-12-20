@@ -179,7 +179,7 @@ Each of those tools may depend on **pydantic**. When one package upgrades `pydan
 
 <AccordionGroup>
   <Accordion title="HTTP API server">
-    The `[server]` extra adds FastAPI, uvicorn, and python-multipart. **Install in isolation** — the server pulls in pydantic transitively via FastAPI, which is where version skew usually shows up.
+    The `[server]` extra adds FastAPI, Pydantic v2, uvicorn and python-multipart. **Install in isolation** to avoid version conflicts.
 
     ```bash
     pipx install "martino-summarize[server]"

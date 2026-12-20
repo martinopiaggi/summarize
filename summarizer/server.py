@@ -8,26 +8,16 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
-try:
-    from pydantic import BaseModel, Field, model_validator
-
-    def _before_model_validator(func):
-        return model_validator(mode="before")(classmethod(func))
-
-except ImportError:
-    from pydantic import BaseModel, Field, root_validator
-
-    def _before_model_validator(func):
-        return root_validator(pre=True)(func)
+from pydantic import BaseModel, Field
 
 from summarizer.config_file import load_config_file, merge_configs, find_config_file
 from summarizer.core import main
-from summarizer.exceptions import SummarizerError, ConfigurationError
+from summarizer.exceptions import ConfigurationError
 from summarizer.prompts import get_available_prompts
 from summarizer.api_utils import (
     build_runtime_config,
@@ -37,6 +27,7 @@ from summarizer.api_utils import (
     TRANSCRIPTION_METHODS,
     WHISPER_MODELS,
     DEFAULT_MAX_UPLOAD_MB,
+    TEXT_EXTENSIONS,
     redact_config_response,
 )
 from summarizer.pdf import INSTALL_HINT, PdfExportError, parse_saved_summary, pdf_available, render_pdf
@@ -55,29 +46,7 @@ Sidecar = Literal[SIDECAR_CHOICES]  # type: ignore[misc]
 SidecarOrder = Literal[SIDECAR_ORDERS]  # type: ignore[misc]
 
 
-def _reject_legacy_audio_speed_field(data: Any) -> Any:
-    if isinstance(data, dict) and "audio_speed" in data:
-        raise ValueError("audio_speed is no longer supported; use speed instead")
-    return data
-
-
-class JevOptions(BaseModel):
-    use_jev_prefiltering: Optional[bool] = None
-    jev_provider: Optional[str] = None
-    jev_include: Optional[str] = Field(None, max_length=2000)
-    jev_exclude: Optional[str] = Field(None, max_length=2000)
-
-
-class SidecarOptions(BaseModel):
-    sidecar: Optional[Sidecar] = Field(None, description="External transcript service for video URLs")
-    sidecar_order: Optional[SidecarOrder] = Field(
-        None, description="fallback: after local transcription fails; first: before it"
-    )
-
-
-class SummarizeRequest(JevOptions, SidecarOptions):
-    source: str = Field(..., description="Video URL or file path")
-    type: SourceType = Field("YouTube Video", description="Source type")
+class SummaryOptions(BaseModel, extra="forbid"):
     provider: Optional[str] = Field(None, description="Provider name from config")
     prompt_type: Optional[str] = Field(None, description="Summary style")
     chunk_size: Optional[int] = Field(
@@ -100,17 +69,36 @@ class SummarizeRequest(JevOptions, SidecarOptions):
         None, gt=0.0, le=10.0, description="Playback speed for audio preprocessing or visual-mode video"
     )
     output_format: OutputFormat = Field("markdown", description="markdown, json, or html")
-    visual: bool = Field(False, description="Send video directly to vision model")
+    visual: Optional[bool] = Field(None, description="Send video directly to vision model")
     use_proxy: Optional[bool] = Field(None, description="Route through the configured HTTP proxy")
     api_key: Optional[str] = Field(None, description="Override API key")
     base_url: Optional[str] = Field(None, description="Override API base URL")
     model: Optional[str] = Field(None, description="Override model name")
     cobalt_url: Optional[str] = Field(None, description="Cobalt base URL")
     verbose: bool = Field(False, description="Verbose progress output")
+    use_jev_prefiltering: Optional[bool] = None
+    jev_provider: Optional[str] = None
+    jev_include: Optional[str] = Field(None, max_length=2000)
+    jev_exclude: Optional[str] = Field(None, max_length=2000)
+    sidecar: Optional[Sidecar] = Field(None, description="External transcript service for video URLs")
+    sidecar_order: Optional[SidecarOrder] = Field(
+        None, description="fallback: after local transcription fails; first: before it"
+    )
 
-    @_before_model_validator
-    def _reject_legacy_audio_speed(cls, data: Any) -> Any:
-        return _reject_legacy_audio_speed_field(data)
+
+class SummarizeRequest(SummaryOptions):
+    source: str = Field(..., description="Video URL or file path")
+    type: SourceType = Field("YouTube Video", description="Source type")
+
+
+class BatchRequest(SummaryOptions):
+    sources: List[str] = Field(..., min_length=1, description="List of URLs or file paths")
+    type: SourceType = Field("YouTube Video", description="Source type for all items")
+
+
+class UploadRequest(SummaryOptions):
+    file: UploadFile = Field(..., description="Video or text file to summarize")
+    type: Optional[SourceType] = Field(None, description="Source type (auto-detected if omitted)")
 
 
 class SummarizeResponse(BaseModel):
@@ -123,44 +111,6 @@ class SummarizeResponse(BaseModel):
     processing_time_seconds: float
     error: Optional[str] = None
     error_type: Optional[str] = None
-
-
-class BatchRequest(JevOptions, SidecarOptions):
-    sources: List[str] = Field(..., min_length=1, description="List of URLs or file paths")
-    type: SourceType = Field("YouTube Video", description="Source type for all items")
-    provider: Optional[str] = Field(None, description="Provider name from config")
-    prompt_type: Optional[str] = Field(None, description="Summary style")
-    chunk_size: Optional[int] = Field(
-        None, ge=100, le=500_000, description="Characters per chunk"
-    )
-    parallel_calls: Optional[int] = Field(
-        None, ge=1, le=200, description="Concurrent API requests"
-    )
-    max_tokens: Optional[int] = Field(
-        None, ge=1, le=1_000_000, description="Max output tokens per chunk"
-    )
-    language: Optional[str] = Field(None, description="Caption/transcription language")
-    output_language: Optional[str] = Field(None, description="Summary output language")
-    force_download: bool = Field(False, description="Skip captions, download audio")
-    transcription: Optional[TranscriptionMethod] = Field(
-        None, description="Cloud Whisper or Local Whisper"
-    )
-    whisper_model: Optional[WhisperModel] = Field(None, description="Whisper model size")
-    speed: Optional[float] = Field(
-        None, gt=0.0, le=10.0, description="Playback speed for audio preprocessing or visual-mode video"
-    )
-    output_format: OutputFormat = Field("markdown", description="markdown, json, or html")
-    visual: bool = Field(False, description="Send video directly to vision model")
-    use_proxy: Optional[bool] = Field(None, description="Route through the configured HTTP proxy")
-    api_key: Optional[str] = Field(None, description="Override API key")
-    base_url: Optional[str] = Field(None, description="Override API base URL")
-    model: Optional[str] = Field(None, description="Override model name")
-    cobalt_url: Optional[str] = Field(None, description="Cobalt base URL")
-    verbose: bool = Field(False, description="Verbose progress output")
-
-    @_before_model_validator
-    def _reject_legacy_audio_speed(cls, data: Any) -> Any:
-        return _reject_legacy_audio_speed_field(data)
 
 
 class BatchResult(BaseModel):
@@ -210,54 +160,13 @@ class ConfigResponse(BaseModel):
 # Config helpers
 # ──────────────────────────────────────────────────────────────────────────────
 
-SNAKE_OVERRIDES = {
-    "provider": "provider",
-    "api_key": "api_key",
-    "base_url": "base_url",
-    "model": "model",
-    "prompt_type": "prompt_type",
-    "chunk_size": "chunk_size",
-    "parallel_calls": "parallel_api_calls",
-    "max_tokens": "max_output_tokens",
-    "language": "language",
-    "output_language": "output_language",
-    "transcription": "transcription_method",
-    "whisper_model": "whisper_model",
-    "speed": "speed",
-    "cobalt_url": "cobalt_base_url",
-    "sidecar": "sidecar",
-    "sidecar_order": "sidecar_order",
-    "use_proxy": "use_proxy",
-    "visual": "visual",
-    "use_jev_prefiltering": "use_jev_prefiltering",
-    "jev_provider": "jev_provider",
-    "jev_include": "jev_include",
-    "jev_exclude": "jev_exclude",
-}
+def _build_runtime_config_from_request(req: SummaryOptions, source: str, source_type: str) -> dict:
+    overrides = req.model_dump(
+        exclude={"source", "sources", "type", "file", "output_format", "verbose", "force_download"},
+        exclude_none=True,
+    )
+    merged = merge_configs(load_config_file(), overrides)
 
-
-def _build_overrides(req: SummarizeRequest) -> Dict[str, Any]:
-    """Build a CLI-args-style dict from a request for merge_configs."""
-    overrides: Dict[str, Any] = {}
-    for field, target in SNAKE_OVERRIDES.items():
-        value = getattr(req, field)
-        if value is not None:
-            overrides[target] = value
-    return overrides
-
-
-def _build_runtime_config_from_request(
-    req: SummarizeRequest,
-    source_override: Optional[str] = None,
-    type_override: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Build runtime config from request, using the same merge path as CLI."""
-    file_config = load_config_file()
-    overrides = _build_overrides(req)
-    merged = merge_configs(file_config, overrides)
-
-    # Match the guard that exists in the CLI after merging (gives actionable errors
-    # for Raycast / API users when they specify a provider name).
     if not merged.get("base_url") or not merged.get("model"):
         prov = overrides.get("provider")
         if prov:
@@ -272,11 +181,32 @@ def _build_runtime_config_from_request(
 
     return build_runtime_config(
         merged=merged,
-        source=source_override or req.source,
-        type_of_source=type_override or req.type,
+        source=source,
+        type_of_source=source_type,
         verbose=req.verbose,
         force_download=req.force_download,
     )
+
+
+async def _run_summary(
+    req: SummaryOptions, source: str, source_type: str, *, display_name: str | None = None,
+) -> SummarizeResponse:
+    started = time.monotonic()
+    name = display_name or source
+    try:
+        config = _build_runtime_config_from_request(req, source, source_type)
+        summary = await run_in_threadpool(main, config)
+        return SummarizeResponse(
+            success=True,
+            source=name,
+            summary=format_output(summary, name, req.output_format, config),
+            format=req.output_format,
+            model=config.get("model"),
+            prompt_type=config.get("prompt_type"),
+            processing_time_seconds=round(time.monotonic() - started, 2),
+        )
+    except Exception as exc:
+        return _error_response(name, req.output_format, time.monotonic() - started, exc)
 
 
 def _pdf_filename(source: Optional[str]) -> str:
@@ -383,165 +313,33 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
     @application.post("/summarize", response_model=SummarizeResponse)
     async def summarize(req: SummarizeRequest) -> SummarizeResponse:
         """Summarize a video from a URL or file path."""
-        start_time = time.time()
-
-        try:
-            config = _build_runtime_config_from_request(req)
-            summary = await run_in_threadpool(main, config)
-            formatted = format_output(
-                summary,
-                req.source,
-                req.output_format,
-                {"prompt_type": config.get("prompt_type", ""), "model": config.get("model", "")},
-            )
-            elapsed = time.time() - start_time
-
-            return SummarizeResponse(
-                success=True,
-                source=req.source,
-                summary=formatted,
-                format=req.output_format,
-                model=config.get("model"),
-                prompt_type=config.get("prompt_type"),
-                processing_time_seconds=round(elapsed, 2),
-            )
-
-        except SummarizerError as e:
-            elapsed = time.time() - start_time
-            return _error_response(req.source, req.output_format, elapsed, e)
-        except Exception as e:
-            elapsed = time.time() - start_time
-            return _error_response(req.source, req.output_format, elapsed, e)
+        return await _run_summary(req, req.source, req.type)
 
     @application.post("/summarize/upload", response_model=SummarizeResponse)
     async def summarize_upload(
-        file: UploadFile = File(..., description="Video or text file to summarize"),
-        type: Optional[str] = Form(None, description="Source type (auto-detected if omitted)"),
-        provider: Optional[str] = Form(None),
-        prompt_type: Optional[str] = Form(None),
-        chunk_size: Optional[int] = Form(None),
-        parallel_calls: Optional[int] = Form(None),
-        max_tokens: Optional[int] = Form(None),
-        language: Optional[str] = Form(None),
-        output_language: Optional[str] = Form(None),
-        force_download: bool = Form(False),
-        transcription: Optional[str] = Form(None),
-        whisper_model: Optional[str] = Form(None),
-        speed: Optional[float] = Form(None),
-        output_format: str = Form("markdown"),
-        visual: bool = Form(False),
-        use_jev_prefiltering: Optional[bool] = Form(None),
-        jev_provider: Optional[str] = Form(None),
-        jev_include: Optional[str] = Form(None),
-        jev_exclude: Optional[str] = Form(None),
-        use_proxy: Optional[bool] = Form(None),
-        api_key: Optional[str] = Form(None),
-        base_url: Optional[str] = Form(None),
-        model: Optional[str] = Form(None),
-        cobalt_url: Optional[str] = Form(None),
-        verbose: bool = Form(False),
+        req: Annotated[UploadRequest, Form(media_type="multipart/form-data")],
     ) -> SummarizeResponse:
-        """Summarize an uploaded file.
-
-        Accepts video files (.mp4, .mp3, .wav, .m4a, .webm) or text files
-        (.txt, .md, .vtt, .srt, .csv, .log, .rst, .html, .xml, .json).
-        Text files bypass audio processing entirely.
-        """
-        start_time = time.time()
-        tmp_path: Optional[str] = None
-
-        # Determine source type from extension if not provided
-        filename = file.filename or "upload"
+        """Summarize an uploaded video, audio or text file."""
+        started = time.monotonic()
+        filename = req.file.filename or "upload"
         ext = Path(filename).suffix.lower()
-        text_extensions = {
-            ".txt", ".md", ".vtt", ".srt", ".csv",
-            ".log", ".rst", ".html", ".xml", ".json",
-        }
-        detected_type = type or ("TXT" if ext in text_extensions else "Local File")
-
+        source_type = req.type or ("TXT" if ext in TEXT_EXTENSIONS else "Local File")
         try:
-            # Stream upload to temp file in chunks to avoid loading large files into memory
-            max_upload_bytes = DEFAULT_MAX_UPLOAD_MB * 1024 * 1024
-            suffix = ext or ".bin"
-            total_read = 0
-            stream_chunk_size = 1024 * 1024  # 1 MB chunks
-
-            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix, mode="wb") as tmp:
-                while True:
-                    chunk = await file.read(stream_chunk_size)
-                    if not chunk:
-                        break
-                    total_read += len(chunk)
-                    if total_read > max_upload_bytes:
-                        raise HTTPException(
-                            status_code=413,
-                            detail=f"File exceeds maximum upload size of {DEFAULT_MAX_UPLOAD_MB} MB",
-                        )
-                    tmp.write(chunk)
-                tmp_path = tmp.name
-
-            # Build request and config
-            req = SummarizeRequest(
-                source=tmp_path,
-                type=detected_type,  # type: ignore[arg-type]
-                provider=provider,
-                prompt_type=prompt_type,
-                chunk_size=chunk_size,
-                parallel_calls=parallel_calls,
-                max_tokens=max_tokens,
-                language=language,
-                output_language=output_language,
-                force_download=force_download,
-                transcription=transcription,  # type: ignore[arg-type]
-                whisper_model=whisper_model,  # type: ignore[arg-type]
-                speed=speed,
-                output_format=output_format,  # type: ignore[arg-type]
-                visual=visual,
-                use_jev_prefiltering=use_jev_prefiltering,
-                jev_provider=jev_provider,
-                jev_include=jev_include,
-                jev_exclude=jev_exclude,
-                use_proxy=use_proxy,
-                api_key=api_key,
-                base_url=base_url,
-                model=model,
-                cobalt_url=cobalt_url,
-                verbose=verbose,
-            )
-            config = _build_runtime_config_from_request(req, source_override=tmp_path, type_override=detected_type)
-            summary = await run_in_threadpool(main, config)
-            formatted = format_output(
-                summary,
-                filename,
-                output_format,
-                {"prompt_type": config.get("prompt_type", ""), "model": config.get("model", "")},
-            )
-            elapsed = time.time() - start_time
-
-            return SummarizeResponse(
-                success=True,
-                source=filename,
-                summary=formatted,
-                format=output_format,
-                model=config.get("model"),
-                prompt_type=config.get("prompt_type"),
-                processing_time_seconds=round(elapsed, 2),
-            )
-
+            with tempfile.TemporaryDirectory(prefix="summarizer_upload_") as folder:
+                path = Path(folder, "upload" + ext)
+                with path.open("wb") as target:
+                    while chunk := await req.file.read(1024 * 1024):
+                        if target.tell() + len(chunk) > DEFAULT_MAX_UPLOAD_MB * 1024 * 1024:
+                            raise HTTPException(
+                                status_code=413,
+                                detail=f"File exceeds maximum upload size of {DEFAULT_MAX_UPLOAD_MB} MB",
+                            )
+                        target.write(chunk)
+                return await _run_summary(req, str(path), source_type, display_name=filename)
         except HTTPException:
             raise
-        except SummarizerError as e:
-            elapsed = time.time() - start_time
-            return _error_response(filename, output_format, elapsed, e)
-        except Exception as e:
-            elapsed = time.time() - start_time
-            return _error_response(filename, output_format, elapsed, e)
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
+        except OSError as exc:
+            return _error_response(filename, req.output_format, time.monotonic() - started, exc)
 
     @application.post(
         "/pdf",
@@ -585,77 +383,21 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         Each source is processed sequentially. Results are returned in the same
         order as the input sources list.
         """
-        overall_start = time.time()
-        results: List[BatchResult] = []
-
+        overall_start = time.monotonic()
+        results = []
         for source in req.sources:
-            item_start = time.time()
-            try:
-                single_req = SummarizeRequest(
-                    source=source,
-                    type=req.type,
-                    provider=req.provider,
-                    prompt_type=req.prompt_type,
-                    chunk_size=req.chunk_size,
-                    parallel_calls=req.parallel_calls,
-                    max_tokens=req.max_tokens,
-                    language=req.language,
-                    output_language=req.output_language,
-                    force_download=req.force_download,
-                    transcription=req.transcription,
-                    whisper_model=req.whisper_model,
-                    speed=req.speed,
-                    output_format=req.output_format,
-                    visual=req.visual,
-                    use_jev_prefiltering=req.use_jev_prefiltering,
-                    jev_provider=req.jev_provider,
-                    jev_include=req.jev_include,
-                    jev_exclude=req.jev_exclude,
-                    use_proxy=req.use_proxy,
-                    api_key=req.api_key,
-                    base_url=req.base_url,
-                    model=req.model,
-                    cobalt_url=req.cobalt_url,
-                    sidecar=req.sidecar,
-                    sidecar_order=req.sidecar_order,
-                    verbose=req.verbose,
-                )
-                config = _build_runtime_config_from_request(single_req)
-                summary = await run_in_threadpool(main, config)
-                formatted = format_output(
-                    summary,
-                    source,
-                    req.output_format,
-                    {"prompt_type": config.get("prompt_type", ""), "model": config.get("model", "")},
-                )
-                elapsed = time.time() - item_start
-                results.append(BatchResult(
-                    source=source,
-                    success=True,
-                    summary=formatted,
-                    processing_time_seconds=round(elapsed, 2),
-                ))
-            except SummarizerError as e:
-                elapsed = time.time() - item_start
-                results.append(BatchResult(
-                    source=source,
-                    success=False,
-                    error=str(e),
-                    error_type=e.__class__.__name__,
-                    processing_time_seconds=round(elapsed, 2),
-                ))
-            except Exception as e:
-                elapsed = time.time() - item_start
-                results.append(BatchResult(
-                    source=source,
-                    success=False,
-                    error=f"Unexpected error: {str(e)}",
-                    error_type=e.__class__.__name__,
-                    processing_time_seconds=round(elapsed, 2),
-                ))
+            response = await _run_summary(req, source, req.type)
+            results.append(BatchResult(
+                source=source,
+                success=response.success,
+                summary=response.summary if response.success else None,
+                error=response.error,
+                error_type=response.error_type,
+                processing_time_seconds=response.processing_time_seconds,
+            ))
 
         success_count = sum(1 for r in results if r.success)
-        overall_elapsed = time.time() - overall_start
+        overall_elapsed = time.monotonic() - overall_start
 
         return BatchResponse(
             success_count=success_count,

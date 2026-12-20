@@ -144,7 +144,7 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_summarize_upload_summarize_upload_post"
+                "$ref": "#/components/schemas/UploadRequest"
               }
             }
           },
@@ -262,36 +262,6 @@
     "schemas": {
       "BatchRequest": {
         "properties": {
-          "sources": {
-            "description": "List of URLs or file paths",
-            "items": {
-              "type": "string"
-            },
-            "minLength": 1,
-            "type": "array",
-            "title": "Sources"
-          },
-          "type": {
-            "anyOf": [
-              {
-                "enum": [
-                  "YouTube Video",
-                  "Video URL",
-                  "Google Drive Video Link",
-                  "Dropbox Video Link",
-                  "Local File",
-                  "TXT"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": "YouTube Video",
-            "description": "Source type for all items",
-            "title": "Type"
-          },
           "provider": {
             "anyOf": [
               {
@@ -301,8 +271,8 @@
                 "type": "null"
               }
             ],
-            "description": "Provider name from config",
-            "title": "Provider"
+            "title": "Provider",
+            "description": "Provider name from config"
           },
           "prompt_type": {
             "anyOf": [
@@ -313,50 +283,50 @@
                 "type": "null"
               }
             ],
-            "description": "Summary style",
-            "title": "Prompt Type"
+            "title": "Prompt Type",
+            "description": "Summary style"
           },
           "chunk_size": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 500000,
+                "minimum": 100
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Characters per chunk",
-            "maximum": 500000,
-            "minimum": 100,
-            "title": "Chunk Size"
+            "title": "Chunk Size",
+            "description": "Characters per chunk"
           },
           "parallel_calls": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 200,
+                "minimum": 1
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Concurrent API requests",
-            "maximum": 200,
-            "minimum": 1,
-            "title": "Parallel Calls"
+            "title": "Parallel Calls",
+            "description": "Concurrent API requests"
           },
           "max_tokens": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 1000000,
+                "minimum": 1
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Max output tokens per chunk",
-            "maximum": 1000000,
-            "minimum": 1,
-            "title": "Max Tokens"
+            "title": "Max Tokens",
+            "description": "Max output tokens per chunk"
           },
           "language": {
             "anyOf": [
@@ -367,8 +337,8 @@
                 "type": "null"
               }
             ],
-            "description": "Caption/transcription language",
-            "title": "Language"
+            "title": "Language",
+            "description": "Caption/transcription language"
           },
           "output_language": {
             "anyOf": [
@@ -379,87 +349,86 @@
                 "type": "null"
               }
             ],
-            "description": "Summary output language",
-            "title": "Output Language"
+            "title": "Output Language",
+            "description": "Summary output language"
           },
           "force_download": {
-            "default": false,
-            "description": "Skip captions, download audio",
+            "type": "boolean",
             "title": "Force Download",
-            "type": "boolean"
+            "description": "Skip captions, download audio",
+            "default": false
           },
           "transcription": {
             "anyOf": [
               {
+                "type": "string",
                 "enum": [
                   "Cloud Whisper",
                   "Local Whisper"
-                ],
-                "type": "string"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Cloud Whisper or Local Whisper",
-            "title": "Transcription"
+            "title": "Transcription",
+            "description": "Cloud Whisper or Local Whisper"
           },
           "whisper_model": {
             "anyOf": [
               {
+                "type": "string",
                 "enum": [
                   "tiny",
                   "base",
                   "small",
                   "medium",
                   "large"
-                ],
-                "type": "string"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Whisper model size",
-            "title": "Whisper Model"
+            "title": "Whisper Model",
+            "description": "Whisper model size"
           },
           "speed": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "maximum": 10,
+                "exclusiveMinimum": 0
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Playback speed for audio preprocessing or visual-mode video",
-            "exclusiveMinimum": 0,
-            "maximum": 10,
-            "title": "Speed"
+            "title": "Speed",
+            "description": "Playback speed for audio preprocessing or visual-mode video"
           },
           "output_format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json",
+              "html"
+            ],
+            "title": "Output Format",
+            "description": "markdown, json, or html",
+            "default": "markdown"
+          },
+          "visual": {
             "anyOf": [
               {
-                "enum": [
-                  "markdown",
-                  "json",
-                  "html"
-                ],
-                "type": "string"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "default": "markdown",
-            "description": "markdown, json, or html",
-            "title": "Output Format"
-          },
-          "visual": {
-            "default": false,
-            "description": "Send video directly to vision model",
             "title": "Visual",
-            "type": "boolean"
+            "description": "Send video directly to vision model"
           },
           "use_proxy": {
             "anyOf": [
@@ -470,8 +439,8 @@
                 "type": "null"
               }
             ],
-            "description": "Route through the configured HTTP proxy",
-            "title": "Use Proxy"
+            "title": "Use Proxy",
+            "description": "Route through the configured HTTP proxy"
           },
           "api_key": {
             "anyOf": [
@@ -482,8 +451,8 @@
                 "type": "null"
               }
             ],
-            "description": "Override API key",
-            "title": "Api Key"
+            "title": "Api Key",
+            "description": "Override API key"
           },
           "base_url": {
             "anyOf": [
@@ -494,8 +463,8 @@
                 "type": "null"
               }
             ],
-            "description": "Override API base URL",
-            "title": "Base Url"
+            "title": "Base Url",
+            "description": "Override API base URL"
           },
           "model": {
             "anyOf": [
@@ -506,8 +475,8 @@
                 "type": "null"
               }
             ],
-            "description": "Override model name",
-            "title": "Model"
+            "title": "Model",
+            "description": "Override model name"
           },
           "cobalt_url": {
             "anyOf": [
@@ -518,53 +487,123 @@
                 "type": "null"
               }
             ],
-            "description": "Cobalt base URL",
-            "title": "Cobalt Url"
+            "title": "Cobalt Url",
+            "description": "Cobalt base URL"
+          },
+          "verbose": {
+            "type": "boolean",
+            "title": "Verbose",
+            "description": "Verbose progress output",
+            "default": false
+          },
+          "use_jev_prefiltering": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Jev Prefiltering"
+          },
+          "jev_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Provider"
+          },
+          "jev_include": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Include"
+          },
+          "jev_exclude": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Exclude"
           },
           "sidecar": {
             "anyOf": [
               {
+                "type": "string",
                 "enum": [
                   "none",
                   "transcriptfetch"
-                ],
-                "type": "string"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Transcript sidecar for video URLs",
-            "title": "Sidecar"
+            "title": "Sidecar",
+            "description": "External transcript service for video URLs"
           },
           "sidecar_order": {
             "anyOf": [
               {
+                "type": "string",
                 "enum": [
                   "fallback",
                   "first"
-                ],
-                "type": "string"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "fallback: after local transcription fails; first: before it",
-            "title": "Sidecar Order"
+            "title": "Sidecar Order",
+            "description": "fallback: after local transcription fails; first: before it"
           },
-          "verbose": {
-            "default": false,
-            "description": "Verbose progress output",
-            "title": "Verbose",
-            "type": "boolean"
+          "sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Sources",
+            "description": "List of URLs or file paths"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "YouTube Video",
+              "Video URL",
+              "Google Drive Video Link",
+              "Dropbox Video Link",
+              "Local File",
+              "TXT"
+            ],
+            "title": "Type",
+            "description": "Source type for all items",
+            "default": "YouTube Video"
           }
         },
+        "additionalProperties": false,
+        "type": "object",
         "required": [
           "sources"
         ],
-        "title": "BatchRequest",
-        "type": "object"
+        "title": "BatchRequest"
       },
       "BatchResponse": {
         "properties": {
@@ -653,26 +692,8 @@
         "title": "BatchResult",
         "type": "object"
       },
-      "Body_summarize_upload_summarize_upload_post": {
+      "UploadRequest": {
         "properties": {
-          "file": {
-            "description": "Video or text file to summarize",
-            "format": "binary",
-            "title": "File",
-            "type": "string"
-          },
-          "type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Source type (auto-detected if omitted)",
-            "title": "Type"
-          },
           "provider": {
             "anyOf": [
               {
@@ -682,7 +703,8 @@
                 "type": "null"
               }
             ],
-            "title": "Provider"
+            "title": "Provider",
+            "description": "Provider name from config"
           },
           "prompt_type": {
             "anyOf": [
@@ -693,40 +715,50 @@
                 "type": "null"
               }
             ],
-            "title": "Prompt Type"
+            "title": "Prompt Type",
+            "description": "Summary style"
           },
           "chunk_size": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 500000,
+                "minimum": 100
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Chunk Size"
+            "title": "Chunk Size",
+            "description": "Characters per chunk"
           },
           "parallel_calls": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 200,
+                "minimum": 1
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Parallel Calls"
+            "title": "Parallel Calls",
+            "description": "Concurrent API requests"
           },
           "max_tokens": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 1000000,
+                "minimum": 1
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Max Tokens"
+            "title": "Max Tokens",
+            "description": "Max output tokens per chunk"
           },
           "language": {
             "anyOf": [
@@ -737,7 +769,8 @@
                 "type": "null"
               }
             ],
-            "title": "Language"
+            "title": "Language",
+            "description": "Caption/transcription language"
           },
           "output_language": {
             "anyOf": [
@@ -748,58 +781,86 @@
                 "type": "null"
               }
             ],
-            "title": "Output Language"
+            "title": "Output Language",
+            "description": "Summary output language"
           },
           "force_download": {
-            "default": false,
+            "type": "boolean",
             "title": "Force Download",
-            "type": "boolean"
+            "description": "Skip captions, download audio",
+            "default": false
           },
           "transcription": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "Cloud Whisper",
+                  "Local Whisper"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Transcription"
+            "title": "Transcription",
+            "description": "Cloud Whisper or Local Whisper"
           },
           "whisper_model": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "enum": [
+                  "tiny",
+                  "base",
+                  "small",
+                  "medium",
+                  "large"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Whisper Model"
+            "title": "Whisper Model",
+            "description": "Whisper model size"
           },
           "speed": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "maximum": 10,
+                "exclusiveMinimum": 0
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Playback speed for audio preprocessing or visual-mode video",
-            "exclusiveMinimum": 0,
-            "maximum": 10,
-            "title": "Speed"
+            "title": "Speed",
+            "description": "Playback speed for audio preprocessing or visual-mode video"
           },
           "output_format": {
-            "default": "markdown",
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json",
+              "html"
+            ],
             "title": "Output Format",
-            "type": "string"
+            "description": "markdown, json, or html",
+            "default": "markdown"
           },
           "visual": {
-            "default": false,
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Visual",
-            "type": "boolean"
+            "description": "Send video directly to vision model"
           },
           "use_proxy": {
             "anyOf": [
@@ -810,7 +871,8 @@
                 "type": "null"
               }
             ],
-            "title": "Use Proxy"
+            "title": "Use Proxy",
+            "description": "Route through the configured HTTP proxy"
           },
           "api_key": {
             "anyOf": [
@@ -821,7 +883,8 @@
                 "type": "null"
               }
             ],
-            "title": "Api Key"
+            "title": "Api Key",
+            "description": "Override API key"
           },
           "base_url": {
             "anyOf": [
@@ -832,7 +895,8 @@
                 "type": "null"
               }
             ],
-            "title": "Base Url"
+            "title": "Base Url",
+            "description": "Override API base URL"
           },
           "model": {
             "anyOf": [
@@ -843,7 +907,8 @@
                 "type": "null"
               }
             ],
-            "title": "Model"
+            "title": "Model",
+            "description": "Override model name"
           },
           "cobalt_url": {
             "anyOf": [
@@ -854,19 +919,127 @@
                 "type": "null"
               }
             ],
-            "title": "Cobalt Url"
+            "title": "Cobalt Url",
+            "description": "Cobalt base URL"
           },
           "verbose": {
-            "default": false,
+            "type": "boolean",
             "title": "Verbose",
-            "type": "boolean"
+            "description": "Verbose progress output",
+            "default": false
+          },
+          "use_jev_prefiltering": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Jev Prefiltering"
+          },
+          "jev_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Provider"
+          },
+          "jev_include": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Include"
+          },
+          "jev_exclude": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Exclude"
+          },
+          "sidecar": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "transcriptfetch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sidecar",
+            "description": "External transcript service for video URLs"
+          },
+          "sidecar_order": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fallback",
+                  "first"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sidecar Order",
+            "description": "fallback: after local transcription fails; first: before it"
+          },
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "description": "Video or text file to summarize"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "YouTube Video",
+                  "Video URL",
+                  "Google Drive Video Link",
+                  "Dropbox Video Link",
+                  "Local File",
+                  "TXT"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type",
+            "description": "Source type (auto-detected if omitted)"
           }
         },
+        "additionalProperties": false,
+        "type": "object",
         "required": [
           "file"
         ],
-        "title": "Body_summarize_upload_summarize_upload_post",
-        "type": "object"
+        "title": "UploadRequest"
       },
       "ConfigResponse": {
         "properties": {
@@ -1055,32 +1228,6 @@
       },
       "SummarizeRequest": {
         "properties": {
-          "source": {
-            "description": "Video URL or file path",
-            "title": "Source",
-            "type": "string"
-          },
-          "type": {
-            "anyOf": [
-              {
-                "enum": [
-                  "YouTube Video",
-                  "Video URL",
-                  "Google Drive Video Link",
-                  "Dropbox Video Link",
-                  "Local File",
-                  "TXT"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": "YouTube Video",
-            "description": "Source type",
-            "title": "Type"
-          },
           "provider": {
             "anyOf": [
               {
@@ -1090,8 +1237,8 @@
                 "type": "null"
               }
             ],
-            "description": "Provider name from config",
-            "title": "Provider"
+            "title": "Provider",
+            "description": "Provider name from config"
           },
           "prompt_type": {
             "anyOf": [
@@ -1102,50 +1249,50 @@
                 "type": "null"
               }
             ],
-            "description": "Summary style",
-            "title": "Prompt Type"
+            "title": "Prompt Type",
+            "description": "Summary style"
           },
           "chunk_size": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 500000,
+                "minimum": 100
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Characters per chunk",
-            "maximum": 500000,
-            "minimum": 100,
-            "title": "Chunk Size"
+            "title": "Chunk Size",
+            "description": "Characters per chunk"
           },
           "parallel_calls": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 200,
+                "minimum": 1
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Concurrent API requests",
-            "maximum": 200,
-            "minimum": 1,
-            "title": "Parallel Calls"
+            "title": "Parallel Calls",
+            "description": "Concurrent API requests"
           },
           "max_tokens": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 1000000,
+                "minimum": 1
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Max output tokens per chunk",
-            "maximum": 1000000,
-            "minimum": 1,
-            "title": "Max Tokens"
+            "title": "Max Tokens",
+            "description": "Max output tokens per chunk"
           },
           "language": {
             "anyOf": [
@@ -1156,8 +1303,8 @@
                 "type": "null"
               }
             ],
-            "description": "Caption/transcription language",
-            "title": "Language"
+            "title": "Language",
+            "description": "Caption/transcription language"
           },
           "output_language": {
             "anyOf": [
@@ -1168,87 +1315,86 @@
                 "type": "null"
               }
             ],
-            "description": "Summary output language",
-            "title": "Output Language"
+            "title": "Output Language",
+            "description": "Summary output language"
           },
           "force_download": {
-            "default": false,
-            "description": "Skip captions, download audio",
+            "type": "boolean",
             "title": "Force Download",
-            "type": "boolean"
+            "description": "Skip captions, download audio",
+            "default": false
           },
           "transcription": {
             "anyOf": [
               {
+                "type": "string",
                 "enum": [
                   "Cloud Whisper",
                   "Local Whisper"
-                ],
-                "type": "string"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Cloud Whisper or Local Whisper",
-            "title": "Transcription"
+            "title": "Transcription",
+            "description": "Cloud Whisper or Local Whisper"
           },
           "whisper_model": {
             "anyOf": [
               {
+                "type": "string",
                 "enum": [
                   "tiny",
                   "base",
                   "small",
                   "medium",
                   "large"
-                ],
-                "type": "string"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Whisper model size",
-            "title": "Whisper Model"
+            "title": "Whisper Model",
+            "description": "Whisper model size"
           },
           "speed": {
             "anyOf": [
               {
-                "type": "number"
+                "type": "number",
+                "maximum": 10,
+                "exclusiveMinimum": 0
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Playback speed for audio preprocessing or visual-mode video",
-            "exclusiveMinimum": 0,
-            "maximum": 10,
-            "title": "Speed"
+            "title": "Speed",
+            "description": "Playback speed for audio preprocessing or visual-mode video"
           },
           "output_format": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "json",
+              "html"
+            ],
+            "title": "Output Format",
+            "description": "markdown, json, or html",
+            "default": "markdown"
+          },
+          "visual": {
             "anyOf": [
               {
-                "enum": [
-                  "markdown",
-                  "json",
-                  "html"
-                ],
-                "type": "string"
+                "type": "boolean"
               },
               {
                 "type": "null"
               }
             ],
-            "default": "markdown",
-            "description": "markdown, json, or html",
-            "title": "Output Format"
-          },
-          "visual": {
-            "default": false,
-            "description": "Send video directly to vision model",
             "title": "Visual",
-            "type": "boolean"
+            "description": "Send video directly to vision model"
           },
           "use_proxy": {
             "anyOf": [
@@ -1259,8 +1405,8 @@
                 "type": "null"
               }
             ],
-            "description": "Route through the configured HTTP proxy",
-            "title": "Use Proxy"
+            "title": "Use Proxy",
+            "description": "Route through the configured HTTP proxy"
           },
           "api_key": {
             "anyOf": [
@@ -1271,8 +1417,8 @@
                 "type": "null"
               }
             ],
-            "description": "Override API key",
-            "title": "Api Key"
+            "title": "Api Key",
+            "description": "Override API key"
           },
           "base_url": {
             "anyOf": [
@@ -1283,8 +1429,8 @@
                 "type": "null"
               }
             ],
-            "description": "Override API base URL",
-            "title": "Base Url"
+            "title": "Base Url",
+            "description": "Override API base URL"
           },
           "model": {
             "anyOf": [
@@ -1295,8 +1441,8 @@
                 "type": "null"
               }
             ],
-            "description": "Override model name",
-            "title": "Model"
+            "title": "Model",
+            "description": "Override model name"
           },
           "cobalt_url": {
             "anyOf": [
@@ -1307,53 +1453,119 @@
                 "type": "null"
               }
             ],
-            "description": "Cobalt base URL",
-            "title": "Cobalt Url"
+            "title": "Cobalt Url",
+            "description": "Cobalt base URL"
+          },
+          "verbose": {
+            "type": "boolean",
+            "title": "Verbose",
+            "description": "Verbose progress output",
+            "default": false
+          },
+          "use_jev_prefiltering": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Jev Prefiltering"
+          },
+          "jev_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Provider"
+          },
+          "jev_include": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Include"
+          },
+          "jev_exclude": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jev Exclude"
           },
           "sidecar": {
             "anyOf": [
               {
+                "type": "string",
                 "enum": [
                   "none",
                   "transcriptfetch"
-                ],
-                "type": "string"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Transcript sidecar for video URLs",
-            "title": "Sidecar"
+            "title": "Sidecar",
+            "description": "External transcript service for video URLs"
           },
           "sidecar_order": {
             "anyOf": [
               {
+                "type": "string",
                 "enum": [
                   "fallback",
                   "first"
-                ],
-                "type": "string"
+                ]
               },
               {
                 "type": "null"
               }
             ],
-            "description": "fallback: after local transcription fails; first: before it",
-            "title": "Sidecar Order"
+            "title": "Sidecar Order",
+            "description": "fallback: after local transcription fails; first: before it"
           },
-          "verbose": {
-            "default": false,
-            "description": "Verbose progress output",
-            "title": "Verbose",
-            "type": "boolean"
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "description": "Video URL or file path"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "YouTube Video",
+              "Video URL",
+              "Google Drive Video Link",
+              "Dropbox Video Link",
+              "Local File",
+              "TXT"
+            ],
+            "title": "Type",
+            "description": "Source type",
+            "default": "YouTube Video"
           }
         },
+        "additionalProperties": false,
+        "type": "object",
         "required": [
           "source"
         ],
-        "title": "SummarizeRequest",
-        "type": "object"
+        "title": "SummarizeRequest"
       },
       "SummarizeResponse": {
         "properties": {

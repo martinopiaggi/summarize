@@ -31,6 +31,7 @@ TRANSCRIPTION_METHODS: List[str] = ["Cloud Whisper", "Local Whisper"]
 WHISPER_MODELS: List[str] = ["tiny", "base", "small", "medium", "large"]
 
 DEFAULT_MAX_UPLOAD_MB: int = 500
+TEXT_EXTENSIONS = {".txt", ".md", ".vtt", ".srt", ".csv", ".log", ".rst", ".html", ".xml", ".json"}
 
 
 # ──────────────────────────────────────────────────────────────────────────────

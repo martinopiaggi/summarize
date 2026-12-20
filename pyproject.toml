@@ -37,7 +37,8 @@ dependencies = [
 whisper = ["openai-whisper"]
 litellm = ["litellm>=1.80.0,<1.87"]
 server = [
-    "fastapi>=0.100.0",
+    "fastapi>=0.128.0",
+    "pydantic>=2",
     "uvicorn[standard]>=0.23.0",
     "python-multipart>=0.0.6",
 ]
@@ -52,7 +53,8 @@ pdf = [
 all = [
     "openai-whisper",
     "litellm>=1.80.0,<1.87",
-    "fastapi>=0.100.0",
+    "fastapi>=0.128.0",
+    "pydantic>=2",
     "uvicorn[standard]>=0.23.0",
     "python-multipart>=0.0.6",
     "typst>=0.15",

@@ -259,6 +259,13 @@ class TestSummarizeEndpoint:
 # ── Validation ──
 
 class TestValidation:
+    def test_unknown_options_are_rejected_on_every_route(self, client):
+        bad = {"paralell_calls": "10"}
+        assert client.post("/summarize", json={"source": "a", **bad}).status_code == 422
+        assert client.post("/summarize/batch", json={"sources": ["a"], **bad}).status_code == 422
+        response = client.post("/summarize/upload", data=bad, files={"file": ("file.txt", b"txt")})
+        assert response.status_code == 422
+
     def test_invalid_output_format_rejected(self, client):
         payload = {
             "source": "https://youtube.com/watch?v=dQw4w9WgXcQ",
@@ -312,6 +319,13 @@ class TestValidation:
 
 @pytest.mark.usefixtures("configured_provider")
 class TestSummarizeUploadEndpoint:
+    def test_oversized_upload_cleans_temporary_files(self, client, tmp_path, monkeypatch):
+        monkeypatch.setattr("summarizer.server.DEFAULT_MAX_UPLOAD_MB", 1)
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+        response = client.post("/summarize/upload", files={"file": ("sample.mp4", b"x" * 1_048_577)})
+        assert response.status_code == 413
+        assert not list(tmp_path.iterdir())
+
     @patch("summarizer.server.main")
     def test_upload_video_file(self, mock_main, client):
         mock_main.return_value = "Video file summary."

@@ -29,7 +29,7 @@ source ~/summarizer-venv/bin/activate
 pip install "martino-summarize[server]"
 ```
 
-This installs `fastapi`, `uvicorn`, and `python-multipart`. If startup fails with a pydantic version error, see [Errors and Troubleshooting](../usage/errors-and-troubleshooting).
+This installs `fastapi`, `pydantic` v2, `uvicorn`, and `python-multipart`. If startup fails with a pydantic version error, see [Errors and Troubleshooting](../usage/errors-and-troubleshooting).
 
 `POST /pdf` also needs the `pdf` extra: `pipx install "martino-summarize[server,pdf]"`.
 
@@ -217,7 +217,7 @@ The source type is auto-detected from the file extension:
 - Text files (`.txt`, `.md`, `.vtt`, `.srt`, `.csv`, `.log`, `.rst`, `.html`, `.xml`, `.json`) are processed as `TXT`
 - Everything else is processed as `Local File`
 
-Override detection by sending a `type` form field.
+Override detection by sending a `type` form field. The upload, single and batch endpoints validate the same options and reject unknown fields with HTTP `422`.
 
 ### `POST /summarize/batch`
 
