@@ -54,10 +54,6 @@ class TelegramAPI:
         self.timeout = timeout
         self._local = threading.local()
 
-    @property
-    def is_official_server(self) -> bool:
-        return self.api_url == DEFAULT_API_URL
-
     def _session(self) -> requests.Session:
         session = getattr(self._local, "session", None)
         if session is None:
