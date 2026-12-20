@@ -1,4 +1,4 @@
-from app import coerce_int, normalize_config_section
+from webapp.config import coerce_int, normalize_config_section
 from summarizer.api import chunk_text
 
 

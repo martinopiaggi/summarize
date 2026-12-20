@@ -4,44 +4,12 @@ import asyncio
 import logging
 import os
 
-# Re-export for backward compatibility
-from .config import DEFAULT_CONFIG as CONFIG, get_api_key, validate_config
-from .progress import ProgressSpinner, ProgressBar, print_status
-from .handlers import (
-    VideoSourceHandler,
-    LocalFileHandler,
-    GoogleDriveHandler,
-    DropboxHandler,
-    get_handler,
-    convert_to_wav,
-    process_audio_file,
-)
-from .transcription import (
-    get_transcript,
-    get_youtube_transcript,
-    transcribe_audio,
-    extract_youtube_id,
-    format_timestamp,
-)
-from .downloaders import download_youtube_audio
-from .api import (
-    chunk_text,
-    extract_and_clean_chunks,
-    process_chunk,
-    process_chunks,
-    format_summary_with_timestamps,
-    parse_response_content,
-)
-from .prompts import load_prompt_template, get_available_prompts
-from .exceptions import (
-    SummarizerError,
-    TranscriptError,
-    APIError,
-    APIKeyError,
-    ConfigurationError,
-    AudioProcessingError,
-    SourceNotFoundError,
-)
+from .api import extract_and_clean_chunks, format_summary_with_timestamps, process_chunks
+from .config import get_api_key, validate_config
+from .exceptions import APIError, SummarizerError, TranscriptError
+from .progress import ProgressSpinner, print_status
+from .prompts import load_prompt_template
+from .transcription import get_transcript
 
 # Setup logging
 logging.basicConfig(
@@ -85,7 +53,7 @@ def main(config: dict) -> str:
             print_status(f"Proxy: {proxy_state}", "INFO", verbose)
 
         # Get API key
-        with ProgressSpinner("Validating API configuration", verbose) as spinner:
+        with ProgressSpinner("Validating API configuration", verbose):
             config["api_key"] = get_api_key(config)
         print_status("API configuration validated", "SUCCESS", verbose)
 
@@ -184,7 +152,7 @@ def main(config: dict) -> str:
                 raise TranscriptError("No transcript content to process")
 
             # Extract chunks with timestamps
-            with ProgressSpinner("Preparing content chunks", verbose) as spinner:
+            with ProgressSpinner("Preparing content chunks", verbose):
                 chunks = extract_and_clean_chunks(
                     transcript, config.get("chunk_size", 10000)
                 )
@@ -198,7 +166,7 @@ def main(config: dict) -> str:
             )
 
             # Load template
-            with ProgressSpinner("Loading prompt template", verbose) as spinner:
+            with ProgressSpinner("Loading prompt template", verbose):
                 template = load_prompt_template(
                     config.get("prompt_type", "Questions and answers")
                 )
