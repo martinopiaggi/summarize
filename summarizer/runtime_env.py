@@ -1,7 +1,7 @@
 """Environment-driven defaults for Docker and headless deployments."""
 
 import os
-from typing import Any, Dict, Iterable, Set
+from typing import Any, Dict
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
@@ -22,26 +22,19 @@ def normalize_config_key(key: Any) -> str:
     return _CONFIG_KEY_ALIASES.get(normalized, normalized)
 
 
-def normalize_explicit_keys(keys: Iterable[str]) -> Set[str]:
-    """Normalize YAML default keys to snake_case names used in code."""
-    return {normalize_config_key(key) for key in keys}
+def normalize_config_section(section: dict | None) -> dict:
+    if not isinstance(section, dict):
+        return {}
+    return {normalize_config_key(key): value for key, value in section.items()}
 
 
-def fill_env_defaults(defaults: Dict[str, Any], explicit_keys: Set[str]) -> Dict[str, Any]:
-    """Apply env overrides only for settings not explicitly set in YAML."""
+def fill_env_defaults(defaults: Dict[str, Any]) -> Dict[str, Any]:
     result = dict(defaults)
-
-    if "keep_history" not in explicit_keys and _env_truthy("SUMMARIZER_KEEP_HISTORY"):
-        result["keep_history"] = True
-
-    if "cache_transcript_persist" not in explicit_keys and _env_truthy(
-        "SUMMARIZER_CACHE_PERSIST"
-    ):
-        result["cache_transcript_persist"] = True
-
-    if "cache_transcript_dir" not in explicit_keys:
-        cache_dir = os.environ.get("SUMMARIZER_CACHE_DIR", "").strip()
-        if cache_dir:
-            result["cache_transcript_dir"] = cache_dir
-
+    if _env_truthy("SUMMARIZER_KEEP_HISTORY"):
+        result.setdefault("keep_history", True)
+    if _env_truthy("SUMMARIZER_CACHE_PERSIST"):
+        result.setdefault("cache_transcript_persist", True)
+    cache_dir = os.environ.get("SUMMARIZER_CACHE_DIR", "").strip()
+    if cache_dir:
+        result.setdefault("cache_transcript_dir", cache_dir)
     return result

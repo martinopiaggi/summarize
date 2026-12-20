@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from summarizer import transcript_cache
-from summarizer.runtime_env import fill_env_defaults, normalize_explicit_keys
+from summarizer.runtime_env import fill_env_defaults, normalize_config_section
 
 
 @pytest.fixture(autouse=True)
@@ -85,7 +85,7 @@ def test_env_defaults_apply_when_not_in_yaml(monkeypatch):
     monkeypatch.setenv("SUMMARIZER_CACHE_PERSIST", "1")
     monkeypatch.setenv("SUMMARIZER_CACHE_DIR", "/tmp/summarizer-cache")
 
-    defaults = fill_env_defaults({}, set())
+    defaults = fill_env_defaults({})
     assert defaults["keep_history"] is True
     assert defaults["cache_transcript_persist"] is True
     assert defaults["cache_transcript_dir"] == "/tmp/summarizer-cache"
@@ -96,10 +96,6 @@ def test_env_defaults_respect_explicit_yaml(monkeypatch):
     monkeypatch.setenv("SUMMARIZER_CACHE_PERSIST", "true")
 
     raw = {"keep-history": False, "cache-transcript-persist": False}
-    explicit = normalize_explicit_keys(raw.keys())
-    defaults = fill_env_defaults(
-        {"keep_history": False, "cache_transcript_persist": False},
-        explicit,
-    )
+    defaults = fill_env_defaults(normalize_config_section(raw))
     assert defaults["keep_history"] is False
     assert defaults["cache_transcript_persist"] is False

@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Dict, Optional, Any
 from .exceptions import ConfigurationError
-from .runtime_env import fill_env_defaults, normalize_config_key, normalize_explicit_keys
+from .runtime_env import fill_env_defaults, normalize_config_key, normalize_config_section
 
 
 def find_config_file() -> Optional[Path]:
@@ -85,8 +85,8 @@ def get_provider_config(config: Dict, provider_name: str) -> Dict[str, Any]:
     return providers[provider_name]
 
 
-def _reject_legacy_audio_speed_key(snake_key: str) -> None:
-    if snake_key == "audio_speed":
+def _check_config_keys(section: dict) -> None:
+    if "audio_speed" in section:
         raise ConfigurationError(
             "audio-speed / audio_speed is no longer supported; use speed instead."
         )
@@ -126,47 +126,19 @@ def merge_configs(file_config: Dict, cli_args: Dict) -> Dict:
         "visual_chunk_overlap_seconds": 0,
     }
 
-    # Apply file config defaults
-    raw_defaults = file_config.get("defaults", {}) or {}
-    explicit_keys = normalize_explicit_keys(raw_defaults.keys())
-    defaults = raw_defaults
-    for key, value in defaults.items():
-        # kebab-case and aliases (parallel-calls, max-tokens, cobalt-url) → code names
-        snake_key = normalize_config_key(key)
-        _reject_legacy_audio_speed_key(snake_key)
-        merged[snake_key] = value
+    defaults = normalize_config_section(file_config.get("defaults"))
+    _check_config_keys(defaults)
+    merged.update(fill_env_defaults(defaults))
 
-    # Apply provider config if specified
     provider_name = cli_args.get("provider") or file_config.get("default_provider")
-    explicit_provider = bool(cli_args.get("provider"))
     if provider_name:
-        try:
-            provider_config = get_provider_config(file_config, provider_name)
-        except ConfigurationError:
-            if explicit_provider:
-                # Explicit --provider or provider= in API must succeed
-                raise
-            # Implicit default_provider only: swallow so legacy flows don't hard-fail
-            pass
-        else:
-            merged["base_url"] = provider_config.get("base_url")
-            merged["model"] = provider_config.get("model")
-            # Provider-specific defaults
-            for key, value in provider_config.items():
-                if key not in ("base_url", "model"):
-                    snake_key = normalize_config_key(key)
-                    _reject_legacy_audio_speed_key(snake_key)
-                    merged[snake_key] = value
+        provider = normalize_config_section(get_provider_config(file_config, provider_name))
+        _check_config_keys(provider)
+        merged.update(provider)
 
-    # CLI args override everything (skip None values)
-    for key, value in cli_args.items():
-        if value is not None:
-            _reject_legacy_audio_speed_key(key)
-            merged[key] = value
-
-    for key, value in fill_env_defaults({}, explicit_keys).items():
-        if key not in explicit_keys:
-            merged[key] = value
+    overrides = normalize_config_section({key: value for key, value in cli_args.items() if value is not None})
+    _check_config_keys(overrides)
+    merged.update(overrides)
 
     from .jev import JEV_DEFAULTS, resolve_provider
 
@@ -262,7 +234,7 @@ def update_config_file(
     except yaml.YAMLError as exc:
         raise ConfigurationError(f"Could not update {path}: {exc}") from exc
     block = loaded if section is None else (loaded.get(section) or {})
-    saved = {normalize_config_key(k): v for k, v in block.items()} if isinstance(block, dict) else {}
+    saved = normalize_config_section(block)
     if any(saved.get(normalize_config_key(k)) != v for k, v in updates.items()):
         raise ConfigurationError(f"Could not update the {section or 'top-level'} keys in {path}")
     try:

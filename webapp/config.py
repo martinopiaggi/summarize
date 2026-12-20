@@ -2,7 +2,7 @@
 
 Public surface:
     CONFIG_PATH, MIN_CHUNK_SIZE, MAX_CHUNK_SIZE
-    normalize_config_section, coerce_int
+    coerce_int
     load_config, get_cobalt_url, load_pdf_settings
     load_config_raw, save_config_raw
 """
@@ -13,29 +13,11 @@ from pathlib import Path
 import yaml
 
 from summarizer.config_file import update_config_file
-from summarizer.runtime_env import fill_env_defaults, normalize_explicit_keys
+from summarizer.runtime_env import fill_env_defaults, normalize_config_section
 
 CONFIG_PATH = Path.cwd() / "summarizer.yaml"
 MIN_CHUNK_SIZE = 20
 MAX_CHUNK_SIZE = 1000000
-
-
-def normalize_config_section(section):
-    """Normalize YAML keys so kebab-case and snake_case behave the same."""
-    if not isinstance(section, dict):
-        return {}
-
-    aliases = {
-        "parallel_calls": "parallel_api_calls",
-        "max_tokens": "max_output_tokens",
-        "cobalt_url": "cobalt_base_url",
-    }
-
-    normalized = {}
-    for key, value in section.items():
-        normalized_key = str(key).replace("-", "_")
-        normalized[aliases.get(normalized_key, normalized_key)] = value
-    return normalized
 
 
 def coerce_int(value, fallback, minimum=None, maximum=None):
@@ -66,11 +48,7 @@ def load_config():
     if CONFIG_PATH.exists():
         with open(CONFIG_PATH, "r", encoding="utf-8") as f:
             config = yaml.safe_load(f) or {}
-            raw_defaults = config.get("defaults", {}) or {}
-            defaults = fill_env_defaults(
-                normalize_config_section(raw_defaults),
-                normalize_explicit_keys(raw_defaults.keys()),
-            )
+            defaults = fill_env_defaults(normalize_config_section(config.get("defaults")))
             providers = {
                 name: normalize_config_section(provider_cfg)
                 for name, provider_cfg in (config.get("providers", {}) or {}).items()
@@ -88,7 +66,7 @@ def load_config():
             }
         },
         "gemini",
-        fill_env_defaults({}, set()),
+        fill_env_defaults({}),
     )
 
 

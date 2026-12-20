@@ -11,6 +11,7 @@ from .config import get_api_key
 from .exceptions import APIError, ConfigurationError
 from .progress import print_status
 from .proxy import get_proxy_url, should_proxy_url
+from .runtime_env import normalize_config_section
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +51,11 @@ def resolve_provider(config, providers):
     if not enabled(config):
         return None
     name = config.get("jev_provider", JEV_DEFAULTS["jev_provider"])
-    provider = providers.get(name) if name else None
-    if not isinstance(provider, dict) or not supports_systemone(provider):
+    normalized = normalize_config_section(providers.get(name))
+    if not supports_systemone(normalized):
         raise ConfigurationError(
             "jev-provider must name an existing OpenRouter or TypeSafe provider (e.g. openrouter)"
         )
-    normalized = {key.replace("-", "_"): value for key, value in provider.items()}
     if not normalized.get("base_url"):
         raise ConfigurationError("JEV provider requires base_url")
     if "jev" not in str(normalized.get("model") or "").lower():

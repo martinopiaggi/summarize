@@ -76,6 +76,21 @@ class TestYamlAliasesAndRuntimeConfig:
         merged = merge_configs({"defaults": {"parallel-calls": 4}}, {"parallel_api_calls": 9})
         assert merged["parallel_api_calls"] == 9
 
+    def test_aliased_provider_options_override_environment_defaults(self, monkeypatch):
+        monkeypatch.setenv("SUMMARIZER_CACHE_PERSIST", "1")
+        file_config = {
+            "default_provider": "demo",
+            "providers": {"demo": {"base-url": "https://demo", "cache-transcript-persist": False}},
+        }
+        merged = merge_configs(file_config, {"parallel_calls": 7})
+        assert merged["base_url"] == "https://demo"
+        assert merged["parallel_api_calls"] == 7
+        assert merged["cache_transcript_persist"] is False
+
+    def test_unknown_default_provider_is_not_silently_ignored(self):
+        with pytest.raises(ConfigurationError, match="Unknown provider"):
+            merge_configs({"default_provider": "missing", "providers": {"demo": {}}}, {})
+
 
 class TestUpdateConfigFile:
     YAML = (
