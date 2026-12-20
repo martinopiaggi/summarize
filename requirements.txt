@@ -1,4 +1,4 @@
-# Install summarizer package (includes all core deps from setup.py),
+# Install summarizer package (includes all core deps from pyproject.toml),
 # with the pdf extra for the Print PDF button
 -e .[pdf]
 

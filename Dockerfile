@@ -16,7 +16,7 @@ RUN apt-get update \
 WORKDIR /app
 
 # Copy dependency definition first for better layer caching
-COPY pyproject.toml setup.py README.md ./
+COPY pyproject.toml README.md ./
 
 # Install Python dependencies (non-editable install); the pdf extra powers Print PDF
 COPY summarizer/ summarizer/
