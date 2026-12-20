@@ -6,6 +6,16 @@ from summarizer.config_file import merge_configs
 from summarizer.exceptions import ConfigurationError
 
 
+@pytest.mark.parametrize("text", ["providers: [", "- not\n- a mapping"])
+def test_invalid_yaml_reports_the_path(tmp_path, text):
+    from summarizer.config_file import load_config_file
+
+    path = tmp_path / "example.yaml"
+    path.write_text(text)
+    with pytest.raises(ConfigurationError, match="example.yaml"):
+        load_config_file(path)
+
+
 class TestMergeConfigsSpeed:
     def test_cli_speed_merged(self):
         merged = merge_configs({}, {"speed": 2.5})

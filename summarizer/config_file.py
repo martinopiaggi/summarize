@@ -4,6 +4,9 @@ import json
 import re
 from pathlib import Path
 from typing import Dict, Optional, Any
+
+import yaml
+
 from .config import DEFAULT_CONFIG, validate_limits
 from .exceptions import ConfigurationError
 from .jev import resolve_provider
@@ -24,65 +27,28 @@ def find_config_file() -> Optional[Path]:
 
 
 def load_config_file(path: Optional[Path] = None) -> Dict[str, Any]:
-    """
-    Load configuration from YAML file.
-
-    Args:
-        path: Optional explicit path to config file
-
-    Returns:
-        Configuration dictionary
-    """
-    if path is None:
-        path = find_config_file()
-
-    if path is None:
+    path = path or find_config_file()
+    if path is None or not path.exists():
         return {}
-
     try:
-        import yaml
-    except ImportError:
-        # YAML is optional - fail silently if not installed
+        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+        raise ConfigurationError(f"Failed to load config file {path}: {exc}") from exc
+    if config is None:
         return {}
-
-    # If an explicit path is provided but doesn't exist, return empty dict
-    if not path.exists():
-        return {}
-
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            loaded = yaml.safe_load(f)
-            config = loaded if loaded is not None else {}
-        return config
-    except Exception as e:
-        raise ConfigurationError(f"Failed to load config file {path}: {str(e)}")
+    if not isinstance(config, dict):
+        raise ConfigurationError(f"Expected a YAML mapping in {path}")
+    return config
 
 
 def get_provider_config(config: Dict, provider_name: str) -> Dict[str, Any]:
-    """
-    Get configuration for a specific provider.
-
-    Args:
-        config: Full config dictionary
-        provider_name: Name of the provider (e.g., 'groq', 'gemini')
-
-    Returns:
-        Provider-specific config dictionary
-    """
-    providers = config.get("providers", {})
-
+    providers = config.get("providers") or {}
+    if not providers:
+        raise ConfigurationError("No providers configured. Add providers to your config file.")
     if provider_name not in providers:
-        available = list(providers.keys())
-        if available:
-            raise ConfigurationError(
-                f"Unknown provider: '{provider_name}'. "
-                f"Available: {', '.join(available)}"
-            )
-        else:
-            raise ConfigurationError(
-                f"No providers configured. Add providers to your config file."
-            )
-
+        raise ConfigurationError(
+            f"Unknown provider: '{provider_name}'. Available: {', '.join(providers)}"
+        )
     return providers[provider_name]
 
 
@@ -133,7 +99,6 @@ def format_yaml_scalar(value: Any) -> str:
         return "null"
     if isinstance(value, (int, float)):
         return str(value)
-    import yaml
 
     text = str(value)
     try:
@@ -156,8 +121,6 @@ def update_config_file(
     before anything is written, so a bad match raises instead of corrupting the
     file. The file is rewritten in place, which keeps Docker bind mounts working.
     """
-    import yaml
-
     path = Path(path)
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
 
