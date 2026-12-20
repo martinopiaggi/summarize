@@ -255,8 +255,6 @@ def _build_runtime_config_from_request(
     file_config = load_config_file()
     overrides = _build_overrides(req)
     merged = merge_configs(file_config, overrides)
-    # Ensure per-request overrides win even when merge_configs is mocked in tests.
-    merged.update(overrides)
 
     # Match the guard that exists in the CLI after merging (gives actionable errors
     # for Raycast / API users when they specify a provider name).

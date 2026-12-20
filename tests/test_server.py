@@ -1,10 +1,9 @@
 """Tests for the FastAPI HTTP server and shared API utilities."""
 
 import json
-import sys
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 import pytest
 
@@ -13,15 +12,13 @@ from summarizer.api_utils import (
     build_runtime_config,
     redact_config_response,
     redact_provider_config,
-    OUTPUT_FORMATS,
-    SOURCE_TYPES,
 )
 
 
 # ── FastAPI-dependent imports (endpoint tests) ──
 try:
     from fastapi.testclient import TestClient
-    from summarizer.server import app, create_app, _build_runtime_config_from_request
+    from summarizer.server import app, create_app
     FASTAPI_AVAILABLE = True
 except ImportError:
     FASTAPI_AVAILABLE = False
@@ -118,31 +115,20 @@ class TestConfigEndpoint:
 
 # ── Summarize ──
 
+@pytest.fixture
+def configured_provider():
+    config = {
+        "default_provider": "groq",
+        "providers": {"groq": {"base_url": "https://api.groq.com/openai/v1", "model": "llama"}},
+    }
+    with patch("summarizer.server.load_config_file", return_value=config):
+        yield
+
+
+@pytest.mark.usefixtures("configured_provider")
 class TestSummarizeEndpoint:
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_summarize_url_success(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_summarize_url_success(self, mock_main, client):
         mock_main.return_value = "This is a test summary."
 
         payload = {
@@ -162,29 +148,7 @@ class TestSummarizeEndpoint:
         assert data["processing_time_seconds"] >= 0
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_summarize_json_format(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_summarize_json_format(self, mock_main, client):
         mock_main.return_value = "JSON test summary."
 
         payload = {
@@ -200,29 +164,7 @@ class TestSummarizeEndpoint:
         assert summary_json["summary"] == "JSON test summary."
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_summarize_html_format(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_summarize_html_format(self, mock_main, client):
         mock_main.return_value = "HTML test summary."
 
         payload = {
@@ -237,31 +179,7 @@ class TestSummarizeEndpoint:
         assert "<!DOCTYPE html>" in data["summary"]
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_summarize_with_all_options(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 5000,
-            "parallel_api_calls": 10,
-            "max_output_tokens": 2048,
-            "prompt_type": "Distill Wisdom",
-            "language": "en",
-            "output_language": "Spanish",
-            "transcription_method": "Local Whisper",
-            "whisper_model": "small",
-            "speed": 2.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "use_proxy": True,
-            "api_key": "sk-test-key",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_summarize_with_all_options(self, mock_main, client):
         mock_main.return_value = "Full options summary."
 
         payload = {
@@ -313,30 +231,8 @@ class TestSummarizeEndpoint:
         assert config["verbose"] is True
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_summarize_error_handling(self, mock_load, mock_merge, mock_main, client):
+    def test_summarize_error_handling(self, mock_main, client):
         from summarizer.exceptions import TranscriptError
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
         mock_main.side_effect = TranscriptError("No captions available")
 
         payload = {"source": "https://youtube.com/watch?v=INVALID", "output_format": "markdown"}
@@ -348,29 +244,7 @@ class TestSummarizeEndpoint:
         assert "No captions available" in data["error"]
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_summarize_unexpected_error(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_summarize_unexpected_error(self, mock_main, client):
         mock_main.side_effect = RuntimeError("Something went wrong")
 
         payload = {"source": "https://youtube.com/watch?v=dQw4w9WgXcQ", "output_format": "markdown"}
@@ -436,31 +310,10 @@ class TestValidation:
 
 # ── Upload ──
 
+@pytest.mark.usefixtures("configured_provider")
 class TestSummarizeUploadEndpoint:
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_upload_video_file(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_upload_video_file(self, mock_main, client):
         mock_main.return_value = "Video file summary."
 
         file_content = b"fake video data"
@@ -478,29 +331,7 @@ class TestSummarizeUploadEndpoint:
         assert config["type_of_source"] == "Local File"
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_upload_text_file(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_upload_text_file(self, mock_main, client):
         mock_main.return_value = "Text file summary."
 
         file_content = b"This is a transcript text file."
@@ -517,29 +348,7 @@ class TestSummarizeUploadEndpoint:
         assert config["type_of_source"] == "TXT"
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_upload_with_explicit_type(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_upload_with_explicit_type(self, mock_main, client):
         mock_main.return_value = "Custom type summary."
 
         file_content = b"fake data"
@@ -553,30 +362,8 @@ class TestSummarizeUploadEndpoint:
         assert config["type_of_source"] == "Local File"
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_upload_error_handling(self, mock_load, mock_merge, mock_main, client):
+    def test_upload_error_handling(self, mock_main, client):
         from summarizer.exceptions import SourceNotFoundError
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
         mock_main.side_effect = SourceNotFoundError("File not found")
 
         file_content = b"fake video"
@@ -593,31 +380,10 @@ class TestSummarizeUploadEndpoint:
 
 # ── Batch ──
 
+@pytest.mark.usefixtures("configured_provider")
 class TestBatchEndpoint:
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_batch_all_success(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_batch_all_success(self, mock_main, client):
         mock_main.return_value = "Batch summary."
 
         payload = {
@@ -642,29 +408,7 @@ class TestBatchEndpoint:
         assert data["overall_processing_time_seconds"] >= 0
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_batch_forwards_speed_field(self, mock_load, mock_merge, mock_main, client):
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+    def test_batch_forwards_speed_field(self, mock_main, client):
         mock_main.return_value = "Batch summary."
 
         payload = {
@@ -675,33 +419,10 @@ class TestBatchEndpoint:
         assert response.status_code == 200
         config = mock_main.call_args[0][0]
         assert config["speed"] == 2.5
-        assert config["speed"] == 2.5
 
     @patch("summarizer.server.main")
-    @patch("summarizer.server.merge_configs")
-    @patch("summarizer.server.load_config_file")
-    def test_batch_partial_failure(self, mock_load, mock_merge, mock_main, client):
+    def test_batch_partial_failure(self, mock_main, client):
         from summarizer.exceptions import TranscriptError
-        mock_load.return_value = {}
-        mock_merge.return_value = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
 
         def side_effect(config):
             if "VIDEO1" in config.get("source_url_or_path", ""):
@@ -756,25 +477,7 @@ class TestFormatOutput:
 
 class TestBuildRuntimeConfig:
     def test_build_config_with_defaults(self):
-        merged = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
+        merged = {"base_url": "https://api.groq.com/openai/v1", "model": "llama-3.3-70b-versatile"}
         config = build_runtime_config(merged, "https://youtube.com/watch?v=TEST", "YouTube Video")
         assert config["base_url"] == "https://api.groq.com/openai/v1"
         assert config["model"] == "llama-3.3-70b-versatile"
@@ -789,20 +492,6 @@ class TestBuildRuntimeConfig:
             "model": "custom-model",
             "chunk_size": 5000,
             "api_key": "sk-test",
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
         }
         config = build_runtime_config(merged, "https://youtube.com/watch?v=TEST", "YouTube Video")
         assert config["base_url"] == "https://custom.api.com/v1"
@@ -810,74 +499,14 @@ class TestBuildRuntimeConfig:
         assert config["chunk_size"] == 5000
         assert config["api_key"] == "sk-test"
 
-    def test_build_config_force_download_youtube(self):
-        merged = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
-        config = build_runtime_config(merged, "https://youtube.com/watch?v=TEST", "YouTube Video", force_download=True)
-        assert config["use_youtube_captions"] is False
-
-    def test_build_config_youtube_captions_default(self):
-        merged = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
-        config = build_runtime_config(merged, "https://youtube.com/watch?v=TEST", "YouTube Video", force_download=False)
-        assert config["use_youtube_captions"] is True
-
-    def test_build_config_non_youtube_no_captions(self):
-        merged = {
-            "base_url": "https://api.groq.com/openai/v1",
-            "model": "llama-3.3-70b-versatile",
-            "chunk_size": 10000,
-            "parallel_api_calls": 30,
-            "max_output_tokens": 4096,
-            "prompt_type": "Questions and answers",
-            "language": "auto",
-            "output_language": "auto",
-            "transcription_method": "Cloud Whisper",
-            "whisper_model": "tiny",
-            "speed": 1.0,
-            "cobalt_base_url": "http://localhost:9000",
-            "cache_transcript": True,
-            "visual": False,
-            "visual_compression": "off",
-            "visual_chunk_seconds": "auto",
-            "visual_chunk_overlap_seconds": 0,
-        }
-        config = build_runtime_config(merged, "https://example.com/video.mp4", "Video URL", force_download=False)
-        assert config["use_youtube_captions"] is False
+    @pytest.mark.parametrize("kind, force, expected", [
+        ("YouTube Video", True, False),
+        ("YouTube Video", False, True),
+        ("Video URL", False, False),
+    ])
+    def test_captions_only_for_youtube_without_force_download(self, kind, force, expected):
+        config = build_runtime_config({}, "https://example.com", kind, force_download=force)
+        assert config["use_youtube_captions"] is expected
 
 
 # ── Config redaction ──
