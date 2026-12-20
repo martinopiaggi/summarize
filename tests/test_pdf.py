@@ -6,7 +6,6 @@ import re
 import sys
 import zlib
 from datetime import datetime
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest

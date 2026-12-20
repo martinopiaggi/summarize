@@ -1,8 +1,5 @@
 """Tests for transcript cache memory + disk persistence."""
 
-import os
-from pathlib import Path
-
 import pytest
 
 from summarizer import transcript_cache
