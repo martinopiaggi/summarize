@@ -15,11 +15,10 @@ from pathlib import Path
 import streamlit as st
 import yaml
 
-from summarizer.api_utils import TEXT_EXTENSIONS, TRANSCRIPTION_METHODS, WHISPER_MODELS
+from summarizer.api_utils import TEXT_EXTENSIONS, TRANSCRIPTION_METHODS, WHISPER_MODELS, url_source_type
 from summarizer.config import DEFAULT_CONFIG, parse_speed, validate_limits
 from summarizer.exceptions import ConfigurationError
 from summarizer.transcript_cache import get_cached_transcript
-from summarizer.downloaders import is_youtube_url
 from summarizer.pdf import INSTALL_HINT, PdfExportError, check_settings, pdf_available, render_pdf
 from summarizer.prompts import get_available_prompts
 from summarizer.jev import enabled, supports_systemone
@@ -426,7 +425,7 @@ def _render_url_tab(sidebar, file_config):
         if not video_url.startswith("http"):
             st.warning("URL must start with http or https")
             return
-        source_type = "YouTube Video" if is_youtube_url(video_url) else "Video URL"
+        source_type = url_source_type(video_url)
         try:
             _start_job(video_url, video_url, source_type, sidebar["force_download"], sidebar, file_config)
         except ConfigurationError as exc:

@@ -17,7 +17,7 @@ from .exceptions import (
     VideoValidationError,
     VisualModeError,
 )
-from .handlers import audio_tempo_filter, download_shared_video
+from .handlers import audio_tempo_filter, download_shared_video, shared_link_type
 from .progress import ProgressSpinner, print_status
 
 # Hardcoded YouTube hosts for URL passthrough mode.
@@ -111,6 +111,7 @@ def resolve_video_source(config: Dict) -> Tuple[str, bool]:
             "Visual mode does not support TXT sources because there is no video to send."
         )
 
+    source_type = shared_link_type(source) or source_type
     if source_type in ("YouTube Video", "Video URL"):
         dm = DownloadManager(config.get("cobalt_base_url"))
         path = dm.download_video(

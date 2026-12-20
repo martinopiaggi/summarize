@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from .config import parse_speed
 from .exceptions import TranscriptError, APIKeyError, SummarizerError
 from .progress import ProgressSpinner, print_status
-from .handlers import is_dropbox_url, is_google_drive_url, prepare_file_audio
+from .handlers import prepare_file_audio, shared_link_type
 from .downloaders import DownloadManager, is_youtube_url
 from .proxy import get_youtube_transcript_proxy_config
 from .sidecars import SIDECARS, resolve_sidecar
@@ -279,8 +279,7 @@ def _sidecar_accepts(config: dict) -> bool:
     return (
         config.get("type_of_source") in ("YouTube Video", "Video URL")
         and source.startswith(("http://", "https://"))
-        and not is_dropbox_url(source)
-        and not is_google_drive_url(source)
+        and not shared_link_type(source)
     )
 
 
@@ -327,10 +326,7 @@ def _fetch_local_transcript(config: dict) -> str:
 
     speed = parse_speed(config.get("speed", 1.0))
 
-    if is_dropbox_url(source_path):
-        source_type = "Dropbox Video Link"
-    elif is_google_drive_url(source_path):
-        source_type = "Google Drive Video Link"
+    source_type = shared_link_type(source_path) or source_type
 
     if (
         source_type == "YouTube Video"

@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from summarizer import transcript_cache
+from summarizer.api_utils import url_source_type
 from summarizer.exceptions import ConfigurationError
 from summarizer.telegram_bot import config_admin
 from summarizer.telegram_bot.api import TelegramError
@@ -24,7 +25,6 @@ from summarizer.telegram_bot.sources import (
     UnsupportedMessage,
     extract_urls,
     sources_from_message,
-    url_source_type,
 )
 from summarizer.telegram_bot.store import ChatSettingsStore
 

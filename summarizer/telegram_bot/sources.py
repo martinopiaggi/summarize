@@ -10,13 +10,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-from ..downloaders import is_youtube_url
-from ..handlers import is_dropbox_url, is_google_drive_url
+from ..api_utils import TEXT_EXTENSIONS, url_source_type
 
-# Same text types as the Streamlit FILE tab and the /summarize/upload endpoint.
-TEXT_EXTENSIONS = frozenset(
-    {".txt", ".md", ".vtt", ".srt", ".csv", ".log", ".rst", ".html", ".xml", ".json"}
-)
 VIDEO_EXTENSIONS = frozenset(
     {".mp4", ".mkv", ".mov", ".avi", ".webm", ".m4v", ".3gp", ".mpeg", ".mpg", ".ts", ".flv", ".wmv"}
 )
@@ -80,17 +75,6 @@ class Source:
         if not safe_id:
             safe_id = hashlib.sha256(self.file_id.encode("utf-8")).hexdigest()[:20]
         return f"tg_{safe_id}{self.extension or '.bin'}"
-
-
-def url_source_type(url: str) -> str:
-    """Pick the pipeline source type for a URL (mirrors the Streamlit URL tab)."""
-    if is_youtube_url(url):
-        return "YouTube Video"
-    if is_google_drive_url(url):
-        return "Google Drive Video Link"
-    if is_dropbox_url(url):
-        return "Dropbox Video Link"
-    return "Video URL"
 
 
 def short_url(url: str, limit: int = 60) -> str:

@@ -9,6 +9,8 @@ from datetime import datetime
 from typing import Any, Dict, List
 
 from .config import DEFAULT_CONFIG
+from .downloaders import is_youtube_url
+from .handlers import shared_link_type
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -31,7 +33,15 @@ TRANSCRIPTION_METHODS: List[str] = ["Cloud Whisper", "Local Whisper"]
 WHISPER_MODELS: List[str] = ["tiny", "base", "small", "medium", "large"]
 
 DEFAULT_MAX_UPLOAD_MB: int = 500
-TEXT_EXTENSIONS = {".txt", ".md", ".vtt", ".srt", ".csv", ".log", ".rst", ".html", ".xml", ".json"}
+TEXT_EXTENSIONS = frozenset({
+    ".txt", ".md", ".vtt", ".srt", ".csv", ".log", ".rst", ".html", ".xml", ".json"
+})
+
+
+def url_source_type(url: str) -> str:
+    if is_youtube_url(url):
+        return "YouTube Video"
+    return shared_link_type(url) or "Video URL"
 
 
 # ──────────────────────────────────────────────────────────────────────────────

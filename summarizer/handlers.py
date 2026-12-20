@@ -44,6 +44,14 @@ def is_google_drive_url(url: str) -> bool:
     return any(host == suffix or host.endswith(f".{suffix}") for suffix in GOOGLE_DRIVE_HOST_SUFFIXES)
 
 
+def shared_link_type(url: str) -> Optional[str]:
+    if is_google_drive_url(url):
+        return "Google Drive Video Link"
+    if is_dropbox_url(url):
+        return "Dropbox Video Link"
+    return None
+
+
 def extract_google_drive_file_id(url: str) -> Optional[str]:
     if not is_google_drive_url(url):
         return None

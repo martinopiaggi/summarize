@@ -43,11 +43,12 @@ def _response(content):
 
 
 @pytest.mark.parametrize("visual", [False, True])
+@pytest.mark.parametrize("autodetect", [False, True])
 @pytest.mark.parametrize("kind, url", [
     ("Google Drive Video Link", "https://drive.google.com/file/d/foo/view"),
     ("Dropbox Video Link", "https://www.dropbox.com/s/foo/video.mp4?raw=1"),
 ])
-def test_shared_links_use_one_download_path(kind, url, visual, monkeypatch):
+def test_shared_links_use_one_download_path(kind, url, visual, autodetect, monkeypatch):
     monkeypatch.setenv("PROXY_URL", "http://proxy.test:9000")
     monkeypatch.delenv("NO_PROXY", raising=False)
     responses = [_response(b"video")]
@@ -55,7 +56,7 @@ def test_shared_links_use_one_download_path(kind, url, visual, monkeypatch):
         warning = _response(b"confirm")
         warning.cookies.set("download_warning_foo", "token")
         responses.insert(0, warning)
-    config = {"type_of_source": kind, "source_url_or_path": url, "use_proxy": True}
+    config = {"type_of_source": "Video URL" if autodetect else kind, "source_url_or_path": url, "use_proxy": True}
     with patch("requests.Session.get", side_effect=responses) as get:
         if visual:
             path, owned = resolve_video_source(config)
@@ -66,7 +67,7 @@ def test_shared_links_use_one_download_path(kind, url, visual, monkeypatch):
         else:
             with patch("summarizer.handlers.process_audio_file") as encode, \
                  patch("summarizer.transcription.transcribe_audio", return_value="text"):
-                assert _fetch_local_transcript({**config, "type_of_source": "Video URL"}) == "text"
+                assert _fetch_local_transcript(config) == "text"
             assert not Path(encode.call_args.args[0]).exists()
     assert get.call_count == len(responses)
     assert ("confirm=token" if "Google" in kind else "dl=1") in get.call_args.args[0]
