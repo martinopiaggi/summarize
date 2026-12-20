@@ -6,8 +6,6 @@ from summarizer.exceptions import ConfigurationError
 from summarizer.proxy import (
     get_proxies,
     get_proxy_url,
-    get_webshare_proxies,
-    get_webshare_proxy_url,
     get_youtube_transcript_proxy_config,
     should_proxy_url,
 )
@@ -22,8 +20,6 @@ PROXY_ENV_KEYS = (
     "PROXY_HOST",
     "PROXY_PORT",
     "PROXY_SCHEME",
-    "WEBSHARE_PROXY_USERNAME",
-    "WEBSHARE_PROXY_PASSWORD",
     "HTTP_PROXY",
     "HTTPS_PROXY",
     "ALL_PROXY",
@@ -176,25 +172,11 @@ def test_youtube_transcript_uses_generic_proxy_config(monkeypatch):
     }
 
 
-def test_legacy_webshare_settings_and_helpers_remain_supported(monkeypatch):
-    monkeypatch.setenv("WEBSHARE_PROXY_USERNAME", "legacy-user")
-    monkeypatch.setenv("WEBSHARE_PROXY_PASSWORD", "legacy-pass")
-
-    expected = "http://legacy-user:legacy-pass@p.webshare.io:80"
-    assert get_proxy_url(True) == expected
-    assert get_proxy_url(True, "http://example.com") == expected
-    assert get_proxies(True) == {"http": expected, "https": expected}
-    assert get_webshare_proxy_url(True) == expected
-    assert get_webshare_proxies(True) == {"http": expected, "https": expected}
-
-
-def test_legacy_webshare_transcript_keeps_specialized_behavior(monkeypatch):
-    monkeypatch.setenv("WEBSHARE_PROXY_USERNAME", "legacy-user")
-    monkeypatch.setenv("WEBSHARE_PROXY_PASSWORD", "legacy-pass")
-
-    config = get_youtube_transcript_proxy_config(True)
-    from youtube_transcript_api.proxies import WebshareProxyConfig
-
-    assert isinstance(config, WebshareProxyConfig)
-    assert config.retries_when_blocked == 10
-    assert config.prevent_keeping_connections_alive is True
+def test_explicit_settings_take_precedence_over_standard_environment(monkeypatch):
+    monkeypatch.setenv("ALL_PROXY", "http://environment.example.com:8080")
+    _set_component_proxy_env(monkeypatch)
+    assert get_proxy_url(True) == "http://user:pass@proxy.example.com:8080"
+    monkeypatch.setenv("PROXY_URL", "http://single.example.com:8080")
+    assert get_proxy_url(True) == "http://single.example.com:8080"
+    monkeypatch.setenv("PROXY_HTTPS_URL", "http://split.example.com:8080")
+    assert get_proxy_url(True) == "http://split.example.com:8080"

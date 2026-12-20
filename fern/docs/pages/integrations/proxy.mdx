@@ -68,22 +68,13 @@ Add dotted Docker, LAN, or corporate service names to `NO_PROXY`. The app does
 not resolve public-looking hostnames just to determine whether their current IP
 is private.
 
-## Backward compatibility
-
-Existing Webshare settings remain supported:
-
-```ini
-WEBSHARE_PROXY_USERNAME = YOUR_WEBSHARE_USERNAME
-WEBSHARE_PROXY_PASSWORD = YOUR_WEBSHARE_PASSWORD
-```
-
-This legacy path retains `youtube-transcript-api`'s Webshare-specific rotating
-username, blocked-IP retry, and connection behavior. Prefer `PROXY_URL` for new
-setups.
+## Proxy precedence
 
 Proxy settings are resolved in this order: split `PROXY_HTTP_URL` /
-`PROXY_HTTPS_URL`, `PROXY_URL`, component `PROXY_*` settings, legacy Webshare
-credentials, then standard proxy environment variables.
+`PROXY_HTTPS_URL`, `PROXY_URL`, component `PROXY_*` settings, then standard
+proxy environment variables. Use these settings for all providers, including
+Webshare. Provider-specific credential variables and automatic Webshare
+rotation are no longer supported.
 
 Notes:
 
