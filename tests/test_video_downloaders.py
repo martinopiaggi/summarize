@@ -28,6 +28,19 @@ class TestDownloadManagerVideo:
             result = dm.download_video("http://example.com/video")
             assert result == "/fake/video.mp4"
 
+    @pytest.mark.parametrize("method", ["download_audio", "download_video"])
+    def test_fallback_preserves_options(self, method, tmp_path):
+        manager = DownloadManager()
+        primary, backup = manager.downloaders[:2]
+        options = {"temp_dir": str(tmp_path), "use_proxy": True, "verbose": False}
+        if method == "download_audio":
+            options["audio_speed"] = 1.5
+        url = "https://youtu.be/9bZkp7q19f0"
+        with patch.object(primary, method, side_effect=AudioProcessingError("failed")), \
+             patch.object(backup, method, return_value="result") as fetch:
+            assert getattr(manager, method)(url, **options) == "result"
+        fetch.assert_called_once_with(url, **options)
+
     def test_combines_fallback_errors(self):
         dm = DownloadManager()
         with patch.object(dm.downloaders[0], "supports", return_value=True), \
