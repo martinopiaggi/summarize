@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
+### Changed
+
+- The CLI, HTTP API, Telegram bot and Streamlit share runtime settings and limits: 500–1,000,000 characters per chunk, 1–100 parallel calls and 1–1,000,000 output tokens. Invalid values and unknown default providers now fail early.
+- The HTTP API uses FastAPI 0.128+ and Pydantic 2. Single, batch and upload requests share validation and reject unknown fields with HTTP 422.
+- Audio and visual processing share Drive and Dropbox downloads and playback-speed filters. Each transcription uses a private temporary directory, and local files no longer need an intermediate WAV.
+- The two Raycast commands share request handling, display and PDF export.
+
+### Removed
+
+- The Webshare-specific proxy settings and automatic rotation. Use `PROXY_URL` or the standard proxy settings instead.
+- Legacy Python re-exports, unused downloader methods, the `setup.py` shim and seven unused direct dependencies. FFmpeg is still required on `PATH`.
+
 ## [0.7.1] - 2026-12-03
 
 ### Changed
