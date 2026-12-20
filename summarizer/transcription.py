@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from .config import parse_speed
 from .exceptions import TranscriptError, APIKeyError, SummarizerError
 from .progress import ProgressSpinner, print_status
-from .handlers import get_handler, is_dropbox_url, is_google_drive_url
+from .handlers import is_dropbox_url, is_google_drive_url, prepare_file_audio
 from .downloaders import DownloadManager, is_youtube_url
 from .proxy import get_youtube_transcript_proxy_config
 from .sidecars import SIDECARS, resolve_sidecar
@@ -356,10 +356,9 @@ def _fetch_local_transcript(config: dict) -> str:
                 audio_speed=speed, use_proxy=use_proxy,
             )
         elif source_type in ("Local File", "Google Drive Video Link", "Dropbox Video Link"):
-            handler = get_handler(
-                source_type, source_path, temp_dir=temp_dir, audio_speed=speed, use_proxy=use_proxy
+            audio_path = prepare_file_audio(
+                source_type, source_path, temp_dir, speed, use_proxy, verbose
             )
-            audio_path, _ = handler.get_processed_audio()
         else:
             raise TranscriptError(f"Unknown source type: {source_type}")
 

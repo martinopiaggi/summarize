@@ -98,9 +98,10 @@ def main(config: dict) -> str:
 
                 # Base64 mode: download, normalize, split, encode
                 original_path, should_delete = resolve_video_source(config)
-                normalized_path = normalize_video(original_path, profile, config)
+                normalized_path = original_path
                 segment_paths = []
                 try:
+                    normalized_path = normalize_video(original_path, profile, config)
                     segments = build_visual_segments(normalized_path, profile, config)
                     if len(segments) > 1 and not profile.get("supports_chunking"):
                         validate_video_limits(normalized_path, profile, config)

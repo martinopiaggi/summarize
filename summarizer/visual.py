@@ -9,8 +9,6 @@ import uuid
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-import requests
-
 from .config import parse_speed
 from .downloaders import DownloadManager
 from .exceptions import (
@@ -19,16 +17,8 @@ from .exceptions import (
     VideoValidationError,
     VisualModeError,
 )
-from .handlers import (
-    audio_tempo_filter,
-    build_google_drive_download_url,
-    extract_google_drive_confirm_url,
-    extract_google_drive_file_id,
-    is_dropbox_url,
-    normalize_dropbox_url,
-)
+from .handlers import audio_tempo_filter, download_shared_video
 from .progress import ProgressSpinner, print_status
-from .proxy import get_proxies, should_proxy_url
 
 # Hardcoded YouTube hosts for URL passthrough mode.
 _YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
@@ -128,99 +118,10 @@ def resolve_video_source(config: Dict) -> Tuple[str, bool]:
         )
         return path, True
 
-    if source_type == "Google Drive Video Link":
-        return _download_google_drive_video(source, verbose, use_proxy)
+    if source_type in ("Google Drive Video Link", "Dropbox Video Link"):
+        return download_shared_video(source_type, source, use_proxy=use_proxy, verbose=verbose), True
 
-    if source_type == "Dropbox Video Link":
-        return _download_dropbox_video(source, verbose, use_proxy)
-
-    raise VisualModeError(
-        f"Visual mode does not support source type: {source_type}"
-    )
-
-
-def _download_google_drive_video(
-    url: str, verbose: bool, use_proxy: bool
-) -> Tuple[str, bool]:
-    """Download a Google Drive shared video to a temp file."""
-    file_id = extract_google_drive_file_id(url)
-    if not file_id:
-        raise SourceNotFoundError(
-            "Could not extract a Google Drive file ID from the shared link"
-        )
-
-    download_url = build_google_drive_download_url(file_id)
-    proxies = get_proxies(use_proxy) if should_proxy_url(download_url, use_proxy) else None
-
-    temp_dir = tempfile.gettempdir()
-    temp_path = os.path.join(temp_dir, f"gdrive_visual_{uuid.uuid4().hex}.mp4")
-
-    spinner = ProgressSpinner("Downloading Google Drive video", verbose)
-    session = requests.Session()
-    response = None
-    try:
-        spinner.start()
-        response = session.get(download_url, stream=True, timeout=120, proxies=proxies)
-        response.raise_for_status()
-
-        confirm_url = extract_google_drive_confirm_url(response, file_id)
-        if confirm_url:
-            response.close()
-            response = session.get(
-                confirm_url, stream=True, timeout=120, proxies=proxies
-            )
-            response.raise_for_status()
-
-        with response, open(temp_path, "wb") as f:
-            for chunk in response.iter_content(chunk_size=1024 * 256):
-                if chunk:
-                    f.write(chunk)
-        spinner.stop()
-        print_status("Google Drive video downloaded", "SUCCESS", verbose)
-        return temp_path, True
-    except Exception as exc:
-        spinner.stop()
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        raise AudioProcessingError(f"Failed to download Google Drive video: {exc}")
-    finally:
-        if response is not None:
-            response.close()
-        session.close()
-
-
-def _download_dropbox_video(
-    url: str, verbose: bool, use_proxy: bool
-) -> Tuple[str, bool]:
-    """Download a Dropbox shared video to a temp file."""
-    if not is_dropbox_url(url):
-        raise SourceNotFoundError(f"Not a valid Dropbox URL: {url}")
-
-    download_url = normalize_dropbox_url(url)
-    proxies = get_proxies(use_proxy) if should_proxy_url(download_url, use_proxy) else None
-
-    temp_dir = tempfile.gettempdir()
-    temp_path = os.path.join(temp_dir, f"dropbox_visual_{uuid.uuid4().hex}.mp4")
-
-    spinner = ProgressSpinner("Downloading Dropbox video", verbose)
-    try:
-        spinner.start()
-        with requests.get(
-            download_url, stream=True, timeout=120, proxies=proxies
-        ) as response:
-            response.raise_for_status()
-            with open(temp_path, "wb") as f:
-                for chunk in response.iter_content(chunk_size=1024 * 256):
-                    if chunk:
-                        f.write(chunk)
-        spinner.stop()
-        print_status("Dropbox video downloaded", "SUCCESS", verbose)
-        return temp_path, True
-    except Exception as exc:
-        spinner.stop()
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        raise AudioProcessingError(f"Failed to download Dropbox video: {exc}")
+    raise VisualModeError(f"Visual mode does not support source type: {source_type}")
 
 
 def probe_video(video_path: str) -> Dict:
