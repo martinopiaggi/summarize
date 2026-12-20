@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional, Tuple
 import yaml
 
 from ..api_utils import TRANSCRIPTION_METHODS, WHISPER_MODELS
+from ..config import MAX_CHUNK_SIZE, MAX_OUTPUT_TOKENS, MAX_PARALLEL_CALLS, MIN_CHUNK_SIZE
 from ..config_file import merge_configs, update_config_file
 from ..exceptions import ConfigurationError, SummarizerError
 from ..prompts import get_available_prompts
@@ -56,9 +57,9 @@ SETTINGS: Dict[str, Setting] = {
         Setting("prompt-type", "style", "default summary style"),
         Setting("output-language", "str", "auto, or a language name such as Italian"),
         Setting("language", "str", "caption/transcription language code, or auto"),
-        Setting("chunk-size", "int", "characters per chunk", minimum=500, maximum=1_000_000),
-        Setting("parallel-calls", "int", "concurrent LLM requests", minimum=1, maximum=100),
-        Setting("max-tokens", "int", "max output tokens per chunk", minimum=1, maximum=1_000_000),
+        Setting("chunk-size", "int", "characters per chunk", minimum=MIN_CHUNK_SIZE, maximum=MAX_CHUNK_SIZE),
+        Setting("parallel-calls", "int", "concurrent LLM requests", minimum=1, maximum=MAX_PARALLEL_CALLS),
+        Setting("max-tokens", "int", "max output tokens per chunk", minimum=1, maximum=MAX_OUTPUT_TOKENS),
         Setting("speed", "float", "playback speed before transcription", minimum=0.01, maximum=10),
         Setting("transcription-method", "choice", "Cloud Whisper or Local Whisper", tuple(TRANSCRIPTION_METHODS)),
         Setting("whisper-model", "choice", "local Whisper model size", tuple(WHISPER_MODELS)),

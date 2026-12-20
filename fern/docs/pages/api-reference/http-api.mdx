@@ -181,8 +181,8 @@ curl -X POST http://localhost:8000/summarize \
 | `type` | string | Source type: `YouTube Video`, `Video URL`, `Google Drive Video Link`, `Dropbox Video Link`, `Local File`, `TXT` |
 | `provider` | string | Provider name from `summarizer.yaml` |
 | `prompt_type` | string | Summary style |
-| `chunk_size` | integer | Characters per chunk (100 – 500,000) |
-| `parallel_calls` | integer | Concurrent API requests (1 – 200) |
+| `chunk_size` | integer | Characters per chunk (500 – 1,000,000) |
+| `parallel_calls` | integer | Concurrent API requests (1 – 100) |
 | `max_tokens` | integer | Max output tokens per chunk (1 – 1,000,000) |
 | `language` | string | Caption/transcription language |
 | `output_language` | string | Summary output language |
@@ -386,8 +386,8 @@ Request fields are strictly validated:
 - `output_format` must be one of: `markdown`, `json`, `html`
 - `transcription` must be one of: `Cloud Whisper`, `Local Whisper`
 - `whisper_model` must be one of: `tiny`, `base`, `small`, `medium`, `large`
-- `chunk_size`: 100 – 500,000
-- `parallel_calls`: 1 – 200
+- `chunk_size`: 500 – 1,000,000
+- `parallel_calls`: 1 – 100
 - `max_tokens`: 1 – 1,000,000
 - `speed`: greater than 0, up to 10
 - `batch.sources`: must contain at least 1 item

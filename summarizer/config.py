@@ -10,6 +10,17 @@ from .exceptions import APIKeyError, ConfigurationError
 # Load environment variables
 load_dotenv()
 
+MIN_CHUNK_SIZE = 500
+MAX_CHUNK_SIZE = 1_000_000
+MAX_PARALLEL_CALLS = 100
+MAX_OUTPUT_TOKENS = 1_000_000
+
+INTEGER_LIMITS = {
+    "chunk_size": (MIN_CHUNK_SIZE, MAX_CHUNK_SIZE),
+    "parallel_api_calls": (1, MAX_PARALLEL_CALLS),
+    "max_output_tokens": (1, MAX_OUTPUT_TOKENS),
+}
+
 JEV_DEFAULTS = {
     "use_jev_prefiltering": False,
     "jev_provider": "openrouter",
@@ -206,6 +217,13 @@ def parse_speed(value) -> float:
     return speed
 
 
+def validate_limits(cfg: Dict) -> None:
+    for key, (minimum, maximum) in INTEGER_LIMITS.items():
+        value = cfg.get(key, DEFAULT_CONFIG[key])
+        if type(value) is not int or not minimum <= value <= maximum:
+            raise ConfigurationError(f"{key} must be an integer between {minimum} and {maximum}")
+
+
 def validate_config(cfg: Dict) -> None:
     """
     Validate the configuration dictionary.
@@ -222,12 +240,4 @@ def validate_config(cfg: Dict) -> None:
         if not cfg.get(key):
             raise ConfigurationError(f"Missing required configuration: {key}")
 
-    # Validate chunk size
-    chunk_size = cfg.get("chunk_size", DEFAULT_CONFIG["chunk_size"])
-    if chunk_size < 500:
-        raise ConfigurationError("chunk_size must be at least 500 characters")
-
-    # Validate parallel calls
-    parallel_calls = cfg.get("parallel_api_calls", DEFAULT_CONFIG["parallel_api_calls"])
-    if parallel_calls < 1 or parallel_calls > 100:
-        raise ConfigurationError("parallel_api_calls must be between 1 and 100")
+    validate_limits(cfg)

@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from summarizer.config import MAX_CHUNK_SIZE, MAX_OUTPUT_TOKENS, MAX_PARALLEL_CALLS, MIN_CHUNK_SIZE
 from summarizer.config_file import load_config_file, merge_configs, find_config_file
 from summarizer.core import main
 from summarizer.exceptions import ConfigurationError
@@ -50,13 +51,13 @@ class SummaryOptions(BaseModel, extra="forbid"):
     provider: Optional[str] = Field(None, description="Provider name from config")
     prompt_type: Optional[str] = Field(None, description="Summary style")
     chunk_size: Optional[int] = Field(
-        None, ge=100, le=500_000, description="Characters per chunk"
+        None, ge=MIN_CHUNK_SIZE, le=MAX_CHUNK_SIZE, description="Characters per chunk"
     )
     parallel_calls: Optional[int] = Field(
-        None, ge=1, le=200, description="Concurrent API requests"
+        None, ge=1, le=MAX_PARALLEL_CALLS, description="Concurrent API requests"
     )
     max_tokens: Optional[int] = Field(
-        None, ge=1, le=1_000_000, description="Max output tokens per chunk"
+        None, ge=1, le=MAX_OUTPUT_TOKENS, description="Max output tokens per chunk"
     )
     language: Optional[str] = Field(None, description="Caption/transcription language")
     output_language: Optional[str] = Field(None, description="Summary output language")

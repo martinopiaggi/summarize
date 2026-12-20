@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 from typing import Dict, Optional, Any
-from .config import DEFAULT_CONFIG
+from .config import DEFAULT_CONFIG, validate_limits
 from .exceptions import ConfigurationError
 from .jev import resolve_provider
 from .runtime_env import fill_env_defaults, normalize_config_key, normalize_config_section
@@ -119,6 +119,7 @@ def merge_configs(file_config: Dict, cli_args: Dict) -> Dict:
     overrides = normalize_config_section({key: value for key, value in cli_args.items() if value is not None})
     _check_config_keys(overrides)
     merged.update(overrides)
+    validate_limits(merged)
 
     merged["jev_provider_config"] = resolve_provider(merged, file_config.get("providers", {}))
     return merged

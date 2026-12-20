@@ -4,7 +4,7 @@ import asyncio
 import aiohttp
 import logging
 from typing import Dict, List, Tuple, Any
-from .config import DEFAULT_CONFIG
+from .config import DEFAULT_CONFIG, MIN_CHUNK_SIZE
 from .exceptions import APIError, ConfigurationError
 from .progress import ProgressBar, SimpleProgress, print_status
 from .proxy import get_proxy_url, should_proxy_url
@@ -23,9 +23,7 @@ def chunk_text(text: str, chunk_size: int) -> List[str]:
     Returns:
         List of text chunks
     """
-    # Ensure minimum chunk size
-    if chunk_size < 1000:
-        chunk_size = 1000
+    chunk_size = max(MIN_CHUNK_SIZE, chunk_size)
         
     paragraphs = text.split('\n')
     chunks = []

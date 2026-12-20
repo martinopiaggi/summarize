@@ -290,6 +290,29 @@ class TestValidation:
         response = client.post("/summarize", json=payload)
         assert response.status_code == 422
 
+    @pytest.mark.parametrize("options, status", [
+        ({"chunk_size": 500, "parallel_calls": 100}, 200),
+        ({"chunk_size": 1_000_000, "parallel_calls": 1}, 200),
+        ({"chunk_size": 499}, 422),
+        ({"chunk_size": 1_000_001}, 422),
+        ({"parallel_calls": 101}, 422),
+        ({"parallel_calls": 0}, 422),
+        ({"max_tokens": 0}, 422),
+    ])
+    @pytest.mark.usefixtures("configured_provider")
+    def test_every_route_matches_core_limits(self, client, options, status):
+        from summarizer.config import validate_config
+
+        with patch("summarizer.server.main", return_value="result") as run:
+            single = client.post("/summarize", json={"source": "a", **options})
+            batch = client.post("/summarize/batch", json={"sources": ["a"], **options})
+            upload = client.post("/summarize/upload", data=options, files={"file": ("file.txt", b"txt")})
+
+        assert single.status_code == batch.status_code == upload.status_code == status
+        assert run.call_count == (3 if status == 200 else 0)
+        for call in run.call_args_list:
+            validate_config(call.args[0])
+
     def test_negative_chunk_size_rejected(self, client):
         payload = {
             "source": "https://youtube.com/watch?v=dQw4w9WgXcQ",

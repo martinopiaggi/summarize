@@ -4,9 +4,8 @@ Assembles the runtime config dict from provider/sidebar inputs and
 wires the progress callback to a Streamlit status container.
 """
 
+from summarizer.config import MAX_CHUNK_SIZE, MAX_OUTPUT_TOKENS, MAX_PARALLEL_CALLS, MIN_CHUNK_SIZE
 from webapp.config import (
-    MAX_CHUNK_SIZE,
-    MIN_CHUNK_SIZE,
     coerce_int,
     get_cobalt_url,
     load_config,
@@ -52,7 +51,7 @@ def build_runtime_config(
         ),
         30,
         minimum=1,
-        maximum=100,
+        maximum=MAX_PARALLEL_CALLS,
     )
     max_output_tokens = coerce_int(
         provider_config.get(
@@ -61,6 +60,7 @@ def build_runtime_config(
         ),
         4096,
         minimum=1,
+        maximum=MAX_OUTPUT_TOKENS,
     )
     effective_chunk_size = coerce_int(
         chunk_size,

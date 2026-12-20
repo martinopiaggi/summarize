@@ -44,3 +44,4 @@ def test_chunk_text_uses_same_minimum_as_streamlit():
     )
 
     assert chunk_text(transcript, 100) == chunk_text(transcript, 500)
+    assert len(chunk_text(transcript, 500)) > len(chunk_text(transcript, 1000))

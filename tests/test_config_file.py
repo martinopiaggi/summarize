@@ -105,6 +105,15 @@ def test_runtime_defaults_are_shared_and_unrelated_yaml_stays_out(monkeypatch):
     assert not ({"keep_history", "unknown", "api_key"} & runtime.keys())
 
 
+@pytest.mark.parametrize("key, value", [
+    ("chunk-size", 499), ("chunk-size", 1_000_001), ("parallel-calls", 101),
+    ("max-tokens", 0), ("max-tokens", True), ("chunk-size", "bad"),
+])
+def test_bad_limits_fail_during_config_merge(key, value):
+    with pytest.raises(ConfigurationError, match="integer between"):
+        merge_configs({"defaults": {key: value}}, {})
+
+
 class TestUpdateConfigFile:
     YAML = (
         "# my config\n"

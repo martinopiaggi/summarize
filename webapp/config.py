@@ -1,7 +1,7 @@
 """YAML config loading, saving, and normalization helpers.
 
 Public surface:
-    CONFIG_PATH, MIN_CHUNK_SIZE, MAX_CHUNK_SIZE
+    CONFIG_PATH
     coerce_int
     load_config, get_cobalt_url, load_pdf_settings
     load_config_raw, save_config_raw
@@ -16,8 +16,6 @@ from summarizer.config_file import update_config_file
 from summarizer.runtime_env import fill_env_defaults, normalize_config_section
 
 CONFIG_PATH = Path.cwd() / "summarizer.yaml"
-MIN_CHUNK_SIZE = 20
-MAX_CHUNK_SIZE = 1000000
 
 
 def coerce_int(value, fallback, minimum=None, maximum=None):

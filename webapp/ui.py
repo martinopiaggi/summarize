@@ -17,6 +17,7 @@ import streamlit as st
 import yaml
 
 from summarizer.api_utils import TEXT_EXTENSIONS
+from summarizer.config import MAX_CHUNK_SIZE, MAX_PARALLEL_CALLS, MIN_CHUNK_SIZE
 from summarizer.downloaders import is_youtube_url
 from summarizer.pdf import INSTALL_HINT, PdfExportError, check_settings, pdf_available, render_pdf
 from summarizer.prompts import get_available_prompts
@@ -25,8 +26,6 @@ from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS, SIDECARS
 
 from webapp.clipboard import copy_to_clipboard, paste_from_clipboard_button
 from webapp.config import (
-    MAX_CHUNK_SIZE,
-    MIN_CHUNK_SIZE,
     coerce_int,
     load_config,
     load_config_raw,
@@ -154,7 +153,7 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             ),
             30,
             minimum=1,
-            maximum=100,
+            maximum=MAX_PARALLEL_CALLS,
         )
         model_short = str(model_label).split("/")[-1]
         chunk_label = (

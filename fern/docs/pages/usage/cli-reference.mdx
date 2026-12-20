@@ -89,7 +89,7 @@
 | `--api-key` | API key (overrides `.env`) | - |
 | `--type` | `YouTube Video`, `Video URL`, `Local File`, `Google Drive Video Link`, `Dropbox Video Link`, `TXT` | `YouTube Video` |
 | `--prompt-type` | Summary style | From YAML defaults |
-| `--chunk-size` | Input text chunk size in characters (min 1000) | `120000` (from `summarizer.yaml`; code fallback `10000`) |
+| `--chunk-size` | Input text chunk size in characters (500 – 1,000,000) | `120000` (from `summarizer.yaml`; code fallback `10000`) |
 | `--force-download` | Skip captions and download audio instead | `False` |
 | `--transcription` | `Cloud Whisper` (Groq Whisper API) or `Local Whisper` (local Whisper) | `Cloud Whisper` |
 | `--whisper-model` | `tiny`, `base`, `small`, `medium`, `large` | `tiny` |
@@ -97,7 +97,7 @@
 | `--language` | `auto` or explicit code for captions/transcription | `auto` |
 | `--output-language` | Summary language; `auto`, `none`, or name | `auto` |
 | `--output-format` | `markdown`, `json`, `html`, or `pdf` (needs the `pdf` extra) | `markdown` |
-| `--parallel-calls` | Concurrent API requests | `10` (from `summarizer.yaml`; code fallback `30`) |
+| `--parallel-calls` | Concurrent API requests (1 – 100) | `10` (from `summarizer.yaml`; code fallback `30`) |
 | `--max-tokens` | Max output tokens per chunk | `4096` |
 | `--cobalt-url` | Cobalt base URL for fallback downloads | `http://localhost:9000` |
 | `--sidecar` | Transcript sidecar for video URLs: `none` or `transcriptfetch` | From YAML (`none`) |
@@ -135,7 +135,7 @@ Interactive docs are available at `http://localhost:8000/docs`. See the [HTTP AP
 >
 > **Tip:** On Windows, do NOT use `--no-save` — Unicode output crashes stdout. Always let the tool save to file, then read it.
 >
-> **Tip:** `--chunk-size` has a hard minimum of 1000 characters. Values below 1000 are clamped automatically.
+> `--chunk-size` and `--parallel-calls` outside the supported ranges are rejected before any API calls.
 
 ## Telegram Bot
 
