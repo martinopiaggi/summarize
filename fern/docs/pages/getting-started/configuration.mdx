@@ -56,7 +56,10 @@ providers:
 
   openai:
     base_url: https://api.openai.com/v1
-    model: gpt-5.5
+    model: gpt-6.3-astra
+    visual-input-mode: upload
+    visual-max-size-mb: 480
+    visual-max-duration-seconds: 600
 
   nvidia:
     base_url: https://integrate.api.nvidia.com/v1
@@ -103,13 +106,13 @@ pdf:  # optional: paper, margins and fonts of printed PDFs
 <AccordionGroup>
   <Accordion title="Key defaults explained">
     - `output-language`: `auto`, `none`, or a human-readable name like `Italian`, `Spanish`, `German`, `Japanese`.
-    - `speed`: Playback speed for audio preprocessing before Whisper and for visual-mode video in base64 mode. Faster transcription is cheaper on Groq (priced by audio duration) but may reduce accuracy. The API accepts values up to `10.0`; the CLI accepts any positive value.
+    - `speed`: Playback speed for audio preprocessing before Whisper and for video in base64 and upload modes. Faster transcription is cheaper on Groq (priced by audio duration) but may reduce accuracy. The API accepts values up to `10.0`; the CLI accepts any positive value.
     - `cache-transcript: false` disables the transcript cache entirely.
     - `cache-transcript-persist: true` stores transcripts on disk under `{output-dir}/.cache/transcripts/` (survives restarts).
     - `keep-history: true` persists GUI summaries to disk for the Streamlit sidebar.
     - `sidecar: transcriptfetch` fetches transcripts of video URLs from an external service, either as a `fallback` or `first`. See [Transcript Sidecar](../integrations/transcript-sidecar).
     - `use-jev-prefiltering: true` selects transcript passages before summarization. See [JEV Prefiltering](../features/jev-prefiltering).
-    - `visual-input-mode: url` on a provider sends YouTube URLs directly to the model without downloading (see [Visual Mode](../features/visual-mode)).
+    - `visual-input-mode: url` sends YouTube URLs directly to supported models. Direct OpenAI uses `upload` with GPT-6.3 Astra instead (see [Visual Mode](../features/visual-mode)).
     - `pdf:` sets the paper, margins, fonts and sizes of printed PDFs in every interface. See [Print to PDF](../features/print-to-pdf#page-layout).
     - Docker: use `summarizer.docker.yaml` or set `SUMMARIZER_KEEP_HISTORY` / `SUMMARIZER_CACHE_PERSIST` when a YAML key is omitted.
   </Accordion>
@@ -126,7 +129,7 @@ pdf:  # optional: paper, margins and fonts of printed PDFs
 groq = gsk_YOUR_KEY
 
 # LLM providers (choose one or more)
-openai = sk-proj-YOUR_KEY
+OPENAI_API_KEY = sk-proj-YOUR_KEY
 generativelanguage = YOUR_GOOGLE_KEY
 deepseek = YOUR_DEEPSEEK_KEY
 openrouter = YOUR_OPENROUTER_KEY

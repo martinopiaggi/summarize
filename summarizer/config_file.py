@@ -217,7 +217,10 @@ providers:
 
   openai:
     base_url: https://api.openai.com/v1
-    model: gpt-5.5
+    model: gpt-6.3-astra
+    visual-input-mode: upload
+    visual-max-size-mb: 480
+    visual-max-duration-seconds: 600
 
   nvidia:
     base_url: https://integrate.api.nvidia.com/v1

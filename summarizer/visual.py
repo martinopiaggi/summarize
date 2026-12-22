@@ -18,6 +18,7 @@ from .exceptions import (
     VisualModeError,
 )
 from .handlers import audio_tempo_filter, download_shared_video, shared_link_type
+from .openai_video import uses_openai_files
 from .progress import ProgressSpinner, print_status
 
 # Hardcoded YouTube hosts for URL passthrough mode.
@@ -25,11 +26,10 @@ _YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
 
 
 def get_visual_profile(config: Dict) -> Dict:
-    """Return the generic visual profile with hardcoded defaults."""
     max_duration = config.get("visual_max_duration_seconds")
     max_size = config.get("visual_max_size_mb")
 
-    return {
+    profile = {
         "name": "openai-video",
         "max_duration_seconds": 120 if max_duration is None else max_duration,
         "max_file_mb": 100 if max_size is None else max_size,
@@ -38,6 +38,11 @@ def get_visual_profile(config: Dict) -> Dict:
         "supports_chunking": True,
         "visual_input_mode": config.get("visual_input_mode") or "base64",
     }
+    if uses_openai_files(config):
+        profile["visual_input_mode"] = "upload"
+        profile["formats"] = {"mp4"}
+        profile["supported_mime_types"] = {"video/mp4"}
+    return profile
 
 
 def resolve_visual_url(config: Dict, profile: Optional[Dict] = None) -> Optional[str]:

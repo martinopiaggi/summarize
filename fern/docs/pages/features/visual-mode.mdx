@@ -25,10 +25,10 @@ For long-form content like lectures and podcasts, audio-only summaries are usual
 flowchart TD
   start([visual mode]) --> mode{delivery}
   mode -->|YouTube URL| url[send the video URL]
-  mode -->|base64 default| src[local file or download]
+  mode -->|default| src[local file or download]
   src --> norm[ffmpeg normalize]
   norm --> split[split into chunks]
-  split --> send[encode and send each segment]
+  split --> send[send each segment to the provider]
   url --> fmt[format timestamps]
   send --> fmt
   fmt --> clean[delete temp files]
@@ -41,10 +41,15 @@ flowchart TD
 | --- | --- | --- |
 | `base64` (default) | Downloads or reads the video, normalizes it if needed, splits long videos into time chunks, and sends each chunk as a base64 `video_url` payload. | Any OpenAI-compatible video endpoint: NVIDIA, OpenRouter, custom proxies, etc. |
 | `url` | Sends the original YouTube URL directly to the provider without downloading or splitting. | Gemini models that can fetch YouTube URLs remotely. |
+| `upload` | Sends MP4 segments to the Files API and passes each file ID to Responses. | Direct OpenAI with `gpt-6.3-astra`. |
 
-`base64` is the default. URL mode is enabled per provider with `visual-input-mode: url`. Local files still use base64. Non-YouTube remote URLs are rejected in URL mode; use base64 mode for those sources.
+Direct OpenAI infers `upload` for both local files and downloaded videos. Other providers default to `base64`. With `visual-input-mode: url`, only YouTube URLs can pass through directly. Local files fall back to `base64` and other remote URLs are rejected.
 
 Direct Google Gemini's OpenAI-compatible endpoint (`generativelanguage.googleapis.com/v1beta/openai`) does not accept `video_url` content parts. For Gemini YouTube URL passthrough, use an OpenAI-compatible provider that supports `video_url`, such as OpenRouter.
+
+Direct OpenAI uses the same Visual mode flag, local processing, and timestamped chunks. Set `OPENAI_API_KEY` and use the `openai` configuration below. The app uploads each MP4 segment to Files and calls [Responses with `video_read`](https://developers.openai.com/api/docs/guides/tools-video-understanding) instead of sending `video_url` to Chat Completions. The key needs write access to Files and Responses. The app requests deletion after each segment, with a one-hour file expiry as a fallback.
+
+With Visual mode off, `gpt-6.3-astra` sends only the transcript and prompt to Responses. It does not upload the video to OpenAI or require Chat Completions access.
 
 ## Playback Speed
 
@@ -53,6 +58,7 @@ The `speed` setting (CLI `--speed`, YAML `speed`, API `speed`) can speed up or s
 | Input mode | Behavior when `speed` ≠ `1.0` |
 | --- | --- |
 | `base64` (default) | Downloads or reads the video, applies speed via ffmpeg in `normalize_video`, then splits and encodes chunks. Video-only files (no audio track) are handled correctly. |
+| `upload` | Applies speed with FFmpeg before splitting and uploading the MP4 segments. |
 | `url` | Cannot preprocess a remote YouTube URL. The app **falls back to base64 mode** automatically: it downloads the video, applies `speed`, then continues the normal base64 pipeline. |
 
 At the default speed (`1.0`), URL mode still sends the original YouTube URL directly without downloading.
@@ -76,6 +82,13 @@ defaults:
 
 ```yaml
 providers:
+  openai:
+    base_url: https://api.openai.com/v1
+    model: gpt-6.3-astra
+    visual-input-mode: upload
+    visual-max-size-mb: 480
+    visual-max-duration-seconds: 600
+
   openrouter-video:
     base_url: https://openrouter.ai/api/v1
     model: minimax/minimax-m3
@@ -93,6 +106,9 @@ providers:
 ## CLI Examples
 
 ```bash
+# Direct OpenAI with the provider configured above
+python -m summarizer --source "URL" --provider openai --visual
+
 # YouTube video via NVIDIA visual mode
 python -m summarizer --source "URL" --provider nvidia --visual
 
@@ -113,10 +129,10 @@ python -m summarizer --source "URL" \
 
 ## Visual Limits
 
-Default conservative values:
+The OpenAI example above sets a 480 MB limit and 600-second segments. These are configurable app settings, not Astra duration limits. Without overrides, the defaults are:
 - Maximum duration per request: 120 seconds
 - Maximum file size: 100 MB
-- Supported formats: MP4, MPEG, MOV, WEBM
+- Supported formats: MP4 for direct OpenAI uploads; MP4, MPEG, MOV and WEBM for base64 mode.
 
 Long visual runs are split automatically when the provider supports chunking. For example, an 820 second NVIDIA video becomes seven visual requests: six 120 second chunks and one 100 second chunk. The final output is timestamped by segment.
 
@@ -129,13 +145,16 @@ defaults:
   visual-chunk-overlap-seconds: 0
 ```
 
-Or override limits per-provider:
+To override the limits for a single provider, edit its entry under `providers`:
 
 ```yaml
-defaults:
-  visual-max-size-mb: 200
-  visual-max-duration-seconds: 300
-  visual-chunk-seconds: 100
+providers:
+  openai:
+    base_url: https://api.openai.com/v1
+    model: gpt-6.3-astra
+    visual-max-size-mb: 200
+    visual-max-duration-seconds: 300
+    visual-chunk-seconds: 100
 ```
 
 `chunk-size` remains text-only and is ignored in visual mode.

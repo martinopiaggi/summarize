@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Direct OpenAI support for `gpt-6.3-astra`. Transcript summaries use Responses. Visual mode uploads MP4 segments to Files, uses `video_read` in Responses and requests deletion after each segment.
+
+### Fixed
+
+- The HTTP config endpoint redacts `api-key` and `api_key` in both provider settings and defaults. YAML parse errors report the location without quoting configuration values.
+
 ## [0.8.0] - 2026-12-20
 
 ### Changed

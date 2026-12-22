@@ -9,6 +9,7 @@ import aiohttp
 from .api import parse_response_content
 from .config import DEFAULT_CONFIG
 from .exceptions import APIError, ConfigurationError, VideoValidationError
+from .openai_video import summarize_openai_video, uses_openai_files
 from .progress import print_status
 from .prompts import load_prompt_template
 from .proxy import get_proxy_url, should_proxy_url
@@ -16,11 +17,7 @@ from .proxy import get_proxy_url, should_proxy_url
 logger = logging.getLogger(__name__)
 
 
-def build_visual_messages(
-    config: Dict,
-    data_url: str,
-) -> List[Dict[str, Any]]:
-    """Build OpenAI-compatible messages for a visual-mode request."""
+def _visual_prompts(config: Dict) -> Tuple[str, str]:
     prompt_type = config.get("prompt_type", DEFAULT_CONFIG["prompt_type"])
     output_language = config.get("output_language")
 
@@ -56,6 +53,11 @@ def build_visual_messages(
             f"regardless of the language of the video."
         )
 
+    return system_content, user_text
+
+
+def build_visual_messages(config: Dict, data_url: str) -> List[Dict[str, Any]]:
+    system_content, user_text = _visual_prompts(config)
     return [
         {"role": "system", "content": system_content},
         {
@@ -140,6 +142,10 @@ async def process_video(
     Returns:
         Summary text from the model.
     """
+    if uses_openai_files(config):
+        return await summarize_openai_video(
+            config, video_path, *_visual_prompts(config), max_retries=max_retries
+        )
     return await _process_video_openai_url(config, video_path, profile, max_retries)
 
 

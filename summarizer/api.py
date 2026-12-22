@@ -6,6 +6,7 @@ import logging
 from typing import Dict, List, Tuple, Any
 from .config import DEFAULT_CONFIG, MIN_CHUNK_SIZE
 from .exceptions import APIError, ConfigurationError
+from .openai_responses import OpenAIError, request_summary, uses_responses
 from .progress import ProgressBar, SimpleProgress, print_status
 from .proxy import get_proxy_url, should_proxy_url
 
@@ -229,6 +230,21 @@ async def process_chunk(
     }
 
     messages = _build_messages(chunk, template, config)
+    if uses_responses(config):
+        url = config["base_url"]
+        proxy = get_proxy_url(should_proxy_url(url, config.get("use_proxy", False)), url)
+        async with aiohttp.ClientSession(
+            headers=headers, timeout=aiohttp.ClientTimeout(total=600)
+        ) as session:
+            return await request_summary(
+                session,
+                config,
+                messages[0]["content"],
+                messages[1]["content"],
+                proxy=proxy,
+                max_retries=max_retries,
+            )
+
     data = {
         "model": config["model"],
         "messages": messages,
@@ -351,8 +367,11 @@ async def process_chunks(
 
         valid_results = []
         dropped_chunks = []
+        provider_error = None
         for result in results:
             if isinstance(result, Exception):
+                if provider_error is None and isinstance(result, OpenAIError):
+                    provider_error = result
                 logger.error(f"Chunk processing error: {result}")
                 dropped_chunks.append(("error", str(result)))
             elif result[2] and result[2].strip():
@@ -381,13 +400,16 @@ async def process_chunks(
                 "WARNING",
                 verbose,
             )
-        return valid_results
     except Exception as e:
         if not verbose:
             progress.finish(False)
         logger.error(f"Error in gather: {str(e)}")
         print_status(f"Error during chunk processing: {str(e)}", "ERROR", verbose)
         return []
+
+    if not valid_results and provider_error is not None:
+        raise provider_error
+    return valid_results
 
 
 def format_youtube_timestamp(timestamp: str, url: str) -> str:
