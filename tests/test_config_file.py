@@ -16,6 +16,16 @@ def test_invalid_yaml_reports_the_path(tmp_path, text):
         load_config_file(path)
 
 
+def test_yaml_error_does_not_quote_secrets(tmp_path):
+    from summarizer.config_file import load_config_file
+
+    path = tmp_path / "example.yaml"
+    path.write_text("api-key: private-value: invalid")
+    with pytest.raises(ConfigurationError, match="line 1") as caught:
+        load_config_file(path)
+    assert "private-value" not in str(caught.value)
+
+
 class TestMergeConfigsSpeed:
     def test_cli_speed_merged(self):
         merged = merge_configs({}, {"speed": 2.5})

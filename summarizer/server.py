@@ -197,10 +197,11 @@ async def _run_summary(
     try:
         config = _build_runtime_config_from_request(req, source, source_type)
         summary = await run_in_threadpool(main, config)
+        metadata = {key: config.get(key) for key in ("model", "prompt_type")}
         return SummarizeResponse(
             success=True,
             source=name,
-            summary=format_output(summary, name, req.output_format, config),
+            summary=format_output(summary, name, req.output_format, metadata),
             format=req.output_format,
             model=config.get("model"),
             prompt_type=config.get("prompt_type"),

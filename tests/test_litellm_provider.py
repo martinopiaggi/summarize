@@ -237,9 +237,11 @@ class TestLiteLLMErrors:
 class TestLiteLLMConfig:
     """Tests for config-level LiteLLM support."""
 
-    def test_get_api_key_litellm_returns_placeholder(self):
+    def test_get_api_key_litellm_returns_placeholder(self, monkeypatch):
         from summarizer.config import get_api_key
 
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+        monkeypatch.delenv("openai", raising=False)
         result = get_api_key({"base_url": "litellm", "model": "openai/gpt-4o"})
         assert result == "litellm"
 

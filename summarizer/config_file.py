@@ -32,7 +32,11 @@ def load_config_file(path: Optional[Path] = None) -> Dict[str, Any]:
         return {}
     try:
         config = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, yaml.YAMLError) as exc:
+    except yaml.YAMLError as exc:
+        mark = getattr(exc, "problem_mark", None)
+        location = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
+        raise ConfigurationError(f"Failed to load config file {path}: invalid YAML{location}") from None
+    except (OSError, UnicodeError) as exc:
         raise ConfigurationError(f"Failed to load config file {path}: {exc}") from exc
     if config is None:
         return {}

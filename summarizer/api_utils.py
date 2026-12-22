@@ -170,14 +170,14 @@ def build_runtime_config(
 
 def redact_provider_config(provider_cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Return a copy of provider config with sensitive keys redacted."""
-    redacted = dict(provider_cfg)
-    if "api_key" in redacted:
-        redacted["api_key"] = "***REDACTED***"
-    return redacted
+    return {
+        key: "***REDACTED***" if key in ("api_key", "api-key") else value
+        for key, value in provider_cfg.items()
+    }
 
 
 def redact_config_response(file_config: Dict[str, Any]) -> Dict[str, Any]:
-    """Return a copy of file config with all provider api_keys redacted."""
+    """Redact credentials in both provider overrides and shared defaults."""
     result: Dict[str, Any] = {}
     for key, value in file_config.items():
         if key == "providers" and isinstance(value, dict):
@@ -185,6 +185,8 @@ def redact_config_response(file_config: Dict[str, Any]) -> Dict[str, Any]:
                 name: redact_provider_config(cfg)
                 for name, cfg in value.items()
             }
+        elif key == "defaults" and isinstance(value, dict):
+            result[key] = redact_provider_config(value)
         else:
             result[key] = value
     return result

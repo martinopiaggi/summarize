@@ -112,6 +112,15 @@ class TestConfigEndpoint:
         assert data["defaults"]["chunk_size"] == 10000
         assert data["config_file_path"] == "/fake/summarizer.yaml"  # returned as POSIX path
 
+    @pytest.mark.parametrize("key", ["api_key", "api-key"])
+    def test_config_hides_both_key_spellings_in_providers_and_defaults(self, client, key):
+        config = {"providers": {"demo": {key: "private-value"}}, "defaults": {key: "other-value"}}
+        with patch("summarizer.server.load_config_file", return_value=config):
+            data = client.get("/config").json()
+        assert data["providers"]["demo"][key] == "***REDACTED***"
+        assert data["defaults"][key] == "***REDACTED***"
+        assert config["defaults"][key] == "other-value"
+
 
 # ── Summarize ──
 
