@@ -41,9 +41,15 @@ Output: `summaries/watch_YYYYMMDD_HHMMSS.md`.
 
 Configuration lives in `summarizer.yaml` and `.env`. 
 
-Prefer Telegram? Create a bot, add `TELEGRAM_BOT_TOKEN` to `.env` and run `summarizer telegram`: send it links, videos, audio or voice messages and get formatted Markdown summaries back. See https://summarize.martino.im/integrations/telegram .
+### Telegram bot
 
-Prefer Docker? 
+[Set up the Telegram bot](https://summarize.martino.im/integrations/telegram), add `TELEGRAM_BOT_TOKEN` to `.env` and run `summarizer telegram`. Send a link, video, audio file or voice message to get a formatted summary in the chat.
+
+[![Watch the Telegram demo: share a YouTube video and get a summary in chat](./fern/assets/images/summarize-telegram.jpg)](./fern/videos/summarize-telegram-16x9.mp4)
+
+[Watch the Telegram demo (27 seconds, MP4)](./fern/videos/summarize-telegram-16x9.mp4)
+
+### Docker
 
 ```bash
 git clone https://github.com/martinopiaggi/summarize.git && cd summarize
