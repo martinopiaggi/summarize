@@ -1,0 +1,317 @@
+"""Whole-page Streamlit behavior: control state, reuse options, upload identity and history."""
+
+import sys
+import threading
+from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+pytest.importorskip("streamlit")
+
+from streamlit.testing.v1 import AppTest
+
+from summarizer.pdf import parse_saved_summary
+from webapp.history import load_history_from_disk, save_summary_to_disk
+from webapp.state import UPLOADED_FILE_STATE_KEY, upload_source_id
+from webapp.summarization import job_config, may_have_video, run_summarization
+
+CONFIG = """
+default_provider: gemini
+providers:
+  gemini:
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    model: gemini-3.5-flash-lite
+  openai-vision:
+    base_url: https://api.openai.com/v1
+    model: gpt-6.3-astra
+    visual-input-mode: upload
+    visual: true
+    prompt-type: Distill Wisdom
+defaults:
+  prompt-type: Questions and answers
+"""
+URL = "https://example.test/a/long/path/that/goes/well/beyond/fifty/characters/video?id=123"
+
+
+@pytest.fixture
+def page(tmp_path, monkeypatch):
+    """The real page on a temporary config; ``page.run`` stands in for the pipeline."""
+    path = tmp_path / "summarizer.yaml"
+    path.write_text(CONFIG, encoding="utf-8")
+    monkeypatch.setattr("webapp.config.CONFIG_PATH", path)
+    with patch("webapp.ui.run_summarization", return_value="The summary") as run:
+        yield SimpleNamespace(run=run, config=path, open=lambda: AppTest.from_string(
+            "from webapp.ui import main\nmain()", default_timeout=15
+        ).run())
+
+
+def _box(app, label):
+    return next(box for box in app.selectbox if box.label == label)
+
+
+def _check(app, label):
+    return next((box for box in app.checkbox if box.label == label), None)
+
+
+def _run_url(app, key="run_url", url=URL):
+    next(box for box in app.text_input if box.label == "Video URL").set_value(url)
+    app.button(key=key).click().run()
+    assert not app.exception
+    return app
+
+
+def _captions(app):
+    return " ".join(caption.value for caption in app.caption)
+
+
+def test_finished_job_enables_run_and_shows_its_history_button_at_once(page):
+    app = _run_url(page.open())
+
+    assert app.session_state.current_summary == "The summary"
+    assert app.session_state.active_job is None
+    assert app.button(key="run_url").disabled is False
+    assert app.button(key="hist_0").label == "The summary"
+    assert [status.label for status in app.status] == ["Complete"]
+
+
+def test_failed_job_enables_run_and_keeps_its_error(page):
+    page.run.side_effect = RuntimeError("provider said no")
+    app = _run_url(page.open())
+
+    assert app.button(key="run_url").disabled is False
+    assert [error.value for error in app.error] == ["Error: provider said no"]
+    app.run()
+    assert [error.value for error in app.error] == ["Error: provider said no"]
+
+    page.run.side_effect = None
+    _run_url(app)
+    assert not app.error
+
+
+def test_a_resumed_job_locks_every_action_until_it_finishes(page):
+    import streamlit as st
+
+    release = threading.Event()
+
+    def slow(config, status):
+        assert release.wait(10)
+        return "Late summary"
+
+    page.run.side_effect = slow
+    actions = ("run_url", "regenerate_url", "refresh_url", "run_file", "clear_saved_work")
+    app = page.open()
+    # Leave the page mid-run, like a user interaction does.
+    with patch("webapp.ui._await_job", side_effect=lambda job, status: st.stop()):
+        _run_url(app)
+        assert all(app.button(key=key).disabled for key in actions)
+    release.set()
+    app.run()
+
+    assert page.run.call_count == 1
+    assert app.session_state.current_summary == "Late summary"
+    assert not any(app.button(key=key).disabled for key in actions if key != "run_file")
+
+
+def test_closing_history_returns_to_the_current_result(page):
+    page.run.side_effect = ["First summary", "Second summary"]
+    app = _run_url(_run_url(page.open()))
+
+    app.button(key="hist_1").click().run()
+    assert any("First summary" in block.value for block in app.markdown)
+    next(button for button in app.button if button.label == "Close").click().run()
+
+    assert app.session_state.current_summary == "Second summary"
+    assert any("Second summary" in block.value for block in app.markdown)
+
+
+def test_switching_providers_and_back_keeps_manual_choices(page):
+    app = page.open()
+    _box(app, "Style").select("Tutorial").run()
+    _box(app, "Provider").select("openai-vision").run()
+    assert _box(app, "Style").value == "Distill Wisdom"
+    assert _check(app, "Visual mode").value is True
+    _check(app, "Visual mode").uncheck().run()
+
+    _box(app, "Provider").select("gemini").run()
+    assert _box(app, "Style").value == "Tutorial"
+    _box(app, "Provider").select("openai-vision").run()
+    assert _check(app, "Visual mode").value is False
+    assert not app.exception
+
+
+def test_edited_config_defaults_still_reach_the_controls(page):
+    app = page.open()
+    page.config.write_text(CONFIG.replace("Questions and answers", "Tutorial"), encoding="utf-8")
+    app.run()
+    assert _box(app, "Style").value == "Tutorial"
+
+
+def test_mode_is_shown_and_openai_retention_is_opt_in(page):
+    app = page.open()
+    keep = "Keep uploaded video on OpenAI for 1 hour"
+    assert "Transcript mode" in _captions(app) and _check(app, keep) is None
+
+    _box(app, "Provider").select("openai-vision").run()
+    assert _check(app, keep).value is False
+    assert "uploaded to OpenAI and deleted right after use" in _captions(app)
+
+    _check(app, keep).check().run()
+    assert "uploaded to OpenAI and kept there for 1 hour" in _captions(app)
+    with patch("webapp.ui.job_config", side_effect=job_config) as build:
+        _run_url(app)
+    assert build.call_args.args[3]["openai_upload_ttl_seconds"] == 3600
+
+
+@pytest.mark.parametrize("ttl, label", [(7200, "Keep uploaded video on OpenAI for 2 hours"), (60, None)])
+def test_configured_retention_is_honored_or_rejected(page, ttl, label):
+    page.config.write_text(f"{CONFIG}  openai-upload-ttl-seconds: {ttl}\n", encoding="utf-8")
+    app = page.open()
+    _box(app, "Provider").select("openai-vision").run()
+    if label:
+        assert _check(app, label).value is True and not app.error
+    else:
+        assert "openai-upload-ttl-seconds must be" in app.error[0].value
+
+
+def test_run_reuses_and_the_other_actions_skip_saved_work_once(page):
+    app = page.open()
+    for key in ("run_url", "regenerate_url", "refresh_url", "run_url"):
+        _run_url(app, key)
+
+    configs = [call.args[0] for call in page.run.call_args_list]
+    flags = [(bool(c.get("regenerate")), bool(c.get("refresh"))) for c in configs]
+    assert flags == [(False, False), (True, False), (False, True), (False, False)]
+    assert not any(config.get("cache_source_id") for config in configs)
+
+
+def test_refreshed_result_still_reads_its_transcript(page):
+    def lookup(config):
+        return (None if config.get("refresh") else "00:00:00 words", "key", "memory")
+
+    with patch("webapp.ui.get_cached_transcript", side_effect=lookup):
+        app = _run_url(page.open(), "refresh_url")
+    assert app.session_state.current_transcript == "00:00:00 words"
+
+
+def test_uploads_keep_one_identity_and_sessions_never_share_a_scope(page):
+    def upload(app, data):
+        app.session_state[UPLOADED_FILE_STATE_KEY] = {
+            "name": "clip.mp4", "type": "video/mp4", "bytes": data, "origin": "upload",
+        }
+        app.run()
+        app.button(key="run_file").click().run()
+        assert not app.exception
+        return page.run.call_args.args[0]
+
+    app = page.open()
+    first, again, changed = (upload(app, data) for data in (b"same", b"same", b"other"))
+    elsewhere = upload(page.open(), b"same")
+
+    assert first["source_url_or_path"] != again["source_url_or_path"]
+    assert first["cache_source_id"] == again["cache_source_id"] == upload_source_id(b"same")
+    assert changed["cache_source_id"] != first["cache_source_id"]
+    assert first["cache_scope"] == again["cache_scope"] != elsewhere["cache_scope"]
+
+
+def test_clear_saved_work_only_clears_this_session(page, monkeypatch):
+    cleared = []
+    monkeypatch.setitem(sys.modules, "summarizer.reuse", SimpleNamespace(clear_cache=cleared.append))
+    app = _run_url(page.open())
+    app.button(key="clear_saved_work").click().run()
+
+    assert not app.exception
+    assert cleared == [page.run.call_args.args[0]["cache_scope"]]
+    assert app.session_state.current_summary == "The summary"
+
+
+def test_incomplete_result_is_flagged(page):
+    def partial(config, status):
+        config["incomplete"] = True
+        return "Part\n\n[Incomplete: section 2]"
+
+    page.run.side_effect = partial
+    app = _run_url(page.open())
+    assert any("Some sections are missing" in warning.value for warning in app.warning)
+
+
+def test_failed_disk_save_does_not_hide_the_summary(page):
+    page.config.write_text(f"{CONFIG}  keep-history: true\n", encoding="utf-8")
+    with patch("webapp.history.load_history_from_disk", return_value=[]), patch(
+        "webapp.ui.save_summary_to_disk", side_effect=OSError("disk full")
+    ):
+        app = _run_url(page.open())
+    assert app.session_state.current_summary == "The summary"
+    assert not app.error
+    assert any("disk full" in warning.value for warning in app.warning)
+
+
+# ── effective mode ───────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("source, expected", [
+    ("clip.mp4", True), ("clip.webm", True), ("talk.MP3", False), ("notes.txt", False),
+    ("https://e.test/watch.html", True), ("https://e.test/talk.mp3?sig=1", False),
+])
+def test_text_and_audio_never_use_visual_mode(source, expected):
+    assert may_have_video(source) is expected
+    kind = "Video URL" if source.startswith("http") else "TXT" if source.endswith("txt") else "Local File"
+    config = job_config(source, kind, False, {"verbose": False, "visual": True}, {})
+    assert config["visual"] is expected
+
+
+def test_pipeline_flags_come_back_without_the_api_key():
+    def pipeline(config):
+        config.update(api_key="secret", incomplete=True, cache_scope="web-1/namespaced")
+        return "text"
+
+    config = {"cache_scope": "web-1"}
+    with patch("summarizer.core.main", side_effect=pipeline):
+        assert run_summarization(config, SimpleNamespace(write=print)) == "text"
+    assert config == {"cache_scope": "web-1/namespaced", "incomplete": True}
+
+
+# ── saved history ────────────────────────────────────────────────────────────
+
+WHEN = datetime(2026, 1, 2, 3, 4, 5)
+
+
+def test_saved_history_restores_the_full_source_and_metadata(tmp_path):
+    meta = {
+        "source": URL, "style": "Odd --> style", "model": "a/b--c", "mode": "Video",
+        "generated_at": WHEN, "incomplete": True,
+    }
+    save_summary_to_disk(URL, "# Title\n\nBody", str(tmp_path), meta)
+    [item] = load_history_from_disk(str(tmp_path))
+
+    assert item["source"] == URL and item["summary"] == "# Title\n\nBody"
+    assert item["meta"] == meta and item["prompt_type"] == "Odd --> style"
+    assert (item["provider"], item["timestamp"]) == ("Title", "Jan 02 03:04")
+
+    text = next(tmp_path.glob("*.md")).read_text(encoding="utf-8")
+    assert text.count("-->") == 1
+    assert parse_saved_summary(text)[1:] == (URL, WHEN)
+
+
+def test_files_without_metadata_still_load(tmp_path):
+    (tmp_path / "watch_20260102_030405.md").write_text(
+        f"# Summary for: {URL}\n\nGenerated on: 2026-01-02 03:04:05\n\nOld body", encoding="utf-8"
+    )
+    (tmp_path / "notes.md").write_text("one\ntwo\nthree\nfour\nfive\nsix", encoding="utf-8")
+    (tmp_path / "broken.md").write_bytes(b"\xff\xfe\xff")
+    items = {item["source"]: item for item in load_history_from_disk(str(tmp_path))}
+
+    assert set(items) == {URL, "notes"}
+    assert items[URL]["summary"] == "Old body" and items[URL]["meta"]["generated_at"] == WHEN
+    assert items["notes"]["summary"].startswith("one\ntwo")
+
+
+def test_pdf_hides_the_metadata_comment(tmp_path):
+    pytest.importorskip("markdown_it")
+    from summarizer.pdf.markup import summary_to_typst
+
+    save_summary_to_disk("clip.mp4", "# Title\n\nBody", str(tmp_path), {"style": "Tutorial", "generated_at": WHEN})
+    body, _, _ = parse_saved_summary(next(tmp_path.glob("*.md")).read_text(encoding="utf-8"))
+    title, typst = summary_to_typst(body)
+    assert title == "Title" and "summarize" not in typst

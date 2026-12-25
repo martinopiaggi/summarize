@@ -5,6 +5,9 @@ current upload (bytes + metadata) in ``st.session_state`` so RUN can
 use it even after widget state churn.
 """
 
+import hashlib
+import uuid
+
 import streamlit as st
 
 UPLOADED_FILE_STATE_KEY = "uploaded_file_state"
@@ -47,6 +50,18 @@ def clear_uploaded_file_state() -> None:
     """Forget the remembered upload and clear the widget state."""
     st.session_state.pop(UPLOADED_FILE_STATE_KEY, None)
     st.session_state.pop("uploaded_file_widget", None)
+
+
+def upload_source_id(data: bytes) -> str:
+    """Identity of an upload; its temporary path changes on every run."""
+    return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def cache_scope() -> str:
+    """Reuse scope of this browser session, so visitors never share cached work."""
+    if "cache_scope" not in st.session_state:
+        st.session_state["cache_scope"] = f"web-{uuid.uuid4().hex}"
+    return st.session_state["cache_scope"]
 
 
 def init_session_state(defaults=None):

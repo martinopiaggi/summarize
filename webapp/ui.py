@@ -22,6 +22,7 @@ from summarizer.transcript_cache import get_cached_transcript
 from summarizer.pdf import INSTALL_HINT, PdfExportError, check_settings, pdf_available, render_pdf
 from summarizer.prompts import get_available_prompts
 from summarizer.jev import enabled, supports_systemone
+from summarizer.openai_responses import uses_responses
 from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS, SIDECARS
 
 from webapp.clipboard import copy_to_clipboard, paste_from_clipboard_button
@@ -32,17 +33,19 @@ from webapp.config import (
     save_config_raw,
     save_defaults,
 )
-from webapp.history import add_to_history, save_summary_to_disk
+from webapp.history import HISTORY_LIMIT, history_item, save_summary_to_disk
 from webapp.jobs import SummarizeJob
 from webapp.mermaid import render_summary_with_mermaid
 from webapp.state import (
+    cache_scope,
     clear_uploaded_file_state,
     get_uploaded_file_state,
     init_session_state,
     remember_uploaded_bytes,
     remember_uploaded_file,
+    upload_source_id,
 )
-from webapp.summarization import job_config, run_summarization
+from webapp.summarization import job_config, may_have_video, run_summarization
 from webapp.theme import get_custom_css
 from webapp.tinypaste import TinypastePublishError, publish_to_tinypaste
 
@@ -69,6 +72,9 @@ CLIPBOARD_NOTICE_KEY = "clipboard_paste_notice"
 CLIPBOARD_FILE_NAME = "clipboard.txt"
 CLIPBOARD_ORIGIN = "clipboard"
 
+# Bounds OpenAI accepts for a file's expiry.
+UPLOAD_TTL_LIMITS = (3600, 2_592_000)
+
 GITHUB_URL = "https://github.com/martinopiaggi/summarize"
 DOCS_URL = "https://summarize.martino.im"
 
@@ -86,6 +92,74 @@ def _save_sidebar_default(key):
     # Persisted so the choice survives reconnects and applies to the CLI and API too.
     if not save_defaults({key: st.session_state[key]}):
         st.toast("No summarizer.yaml found; this choice lasts for this session only.")
+
+
+def _remember_choice(key):
+    st.session_state["sidebar_choices"][key] = st.session_state[key]
+
+
+def _sticky(name, default):
+    """Widget arguments that keep a manual choice while providers are switched.
+
+    Streamlit forgets a widget once its default changes. Each default gets its
+    own key here, so switching back to a provider restores what was chosen.
+    """
+    key = f"{name}|{default}"
+    choices = st.session_state.setdefault("sidebar_choices", {})
+    if key not in st.session_state:
+        st.session_state[key] = choices.get(key, default)
+    return {"key": key, "on_change": _remember_choice, "args": (key,)}
+
+
+def _hours(seconds):
+    return "1 hour" if seconds == 3600 else f"{seconds / 3600:g} hours"
+
+
+def _upload_retention(settings, visual):
+    """Opt-in reuse of OpenAI uploads: seconds, or None where it does not apply."""
+    if not (visual and uses_responses(settings)):
+        return None
+    configured = settings.get("openai_upload_ttl_seconds") or 0
+    low, high = UPLOAD_TTL_LIMITS
+    if configured and not (type(configured) is int and low <= configured <= high):
+        st.error(f"openai-upload-ttl-seconds must be 0 or an integer between {low} and {high}")
+        return None
+    seconds = configured or low
+    keep = st.checkbox(
+        f"Keep uploaded video on OpenAI for {_hours(seconds)}",
+        help=(
+            "Lets you try another style without uploading the video again. Until it "
+            "expires, the video stays in the OpenAI project of this API key. "
+            "When off, it is deleted right after use."
+        ),
+        **_sticky("openai_upload_ttl", bool(configured)),
+    )
+    return seconds if keep else 0
+
+
+def _mode_note(sidebar, source=""):
+    """What a run sends to the model, for the source at hand."""
+    if not sidebar.get("visual"):
+        return "Transcript mode: the model receives text, not video."
+    if not may_have_video(source):
+        return "Transcript mode: this source has no video, so the model receives text."
+    retention = sidebar.get("openai_upload_ttl_seconds")
+    if retention is None:
+        return "Video mode: the video itself is sent to the model."
+    kept = f"kept there for {_hours(retention)}" if retention else "deleted right after use"
+    return f"Video mode: the video is uploaded to OpenAI and {kept}."
+
+
+def _run_note(sidebar, source=""):
+    parts = (sidebar.get("provider"), sidebar.get("prompt_type"), _mode_note(sidebar, source))
+    return " · ".join(part for part in parts if part)
+
+
+def _clear_saved_work():
+    from summarizer.reuse import clear_cache
+
+    clear_cache(cache_scope())
+    st.toast("Saved work cleared.")
 
 
 def _render_sidebar(providers, default_provider, defaults, prompt_types):
@@ -140,23 +214,24 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
                 f'<span>{chunk_label} · {settings["parallel_api_calls"]} parallel</span></div>',
                 unsafe_allow_html=True,
             )
+        mode_slot = st.empty()  # filled once the visual setting below is known
 
         default_prompt = settings["prompt_type"]
-        prompt_idx = 0
-        if default_prompt in prompt_types:
-            prompt_idx = prompt_types.index(default_prompt)
-        prompt_type = st.selectbox("Style", prompt_types, index=prompt_idx)
+        if default_prompt not in prompt_types:
+            default_prompt = prompt_types[0]
+        prompt_type = st.selectbox("Style", prompt_types, **_sticky("style", default_prompt))
 
         # -- Language --
+        language_codes = [code for code, _ in LANGUAGES]
         language = st.selectbox(
             "Language",
-            options=[code for code, _ in LANGUAGES],
+            options=language_codes,
             format_func=lambda x: dict(LANGUAGES)[x],
-            index=_choice_index([code for code, _ in LANGUAGES], settings["language"]),
+            **_sticky("language", language_codes[_choice_index(language_codes, settings["language"])]),
         )
         output_language = st.text_input(
             "Output language",
-            value=str(settings["output_language"] or "auto"),
+            **_sticky("output_language", str(settings["output_language"] or "auto")),
             placeholder="auto",
             help="Language for the generated summary. Use auto to leave the prompt unchanged.",
         )
@@ -165,10 +240,9 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
 
         # -- Settings (less common options) --
         with st.expander("Settings"):
-            default_verbose = bool(settings.get("verbose", False))
             verbose = st.checkbox(
                 "Verbose output",
-                value=default_verbose,
+                **_sticky("verbose", bool(settings.get("verbose", False))),
                 help="Show detailed progress messages including fallback attempts.",
             )
             force_download = st.checkbox(
@@ -179,19 +253,27 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             transcription_method = st.selectbox(
                 "Transcription",
                 TRANSCRIPTION_METHODS,
-                index=_choice_index(TRANSCRIPTION_METHODS, settings["transcription_method"]),
+                **_sticky(
+                    "transcription_method",
+                    TRANSCRIPTION_METHODS[
+                        _choice_index(TRANSCRIPTION_METHODS, settings["transcription_method"])
+                    ],
+                ),
                 help="Cloud Whisper uses Groq API (free). Local Whisper runs on your machine.",
             )
             whisper_model = st.selectbox(
                 "Whisper model",
                 WHISPER_MODELS,
-                index=_choice_index(WHISPER_MODELS, settings["whisper_model"]),
+                **_sticky(
+                    "whisper_model",
+                    WHISPER_MODELS[_choice_index(WHISPER_MODELS, settings["whisper_model"])],
+                ),
                 help="Only used with Local Whisper. tiny=fastest, large=most accurate.",
             )
             speed = st.number_input(
                 "Speed",
                 min_value=0.01,
-                value=default_speed,
+                **_sticky("speed", default_speed),
                 step=0.01,
                 format="%.2f",
                 help=(
@@ -202,12 +284,15 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             )
             visual = st.checkbox(
                 "Visual mode",
-                value=bool(settings["visual"]),
+                **_sticky("visual", bool(settings["visual"])),
                 help=(
                     "Send video directly to a video-capable model instead of "
-                    "transcribing audio. Short-window providers use video chunks."
+                    "transcribing audio. Short-window providers use video chunks. "
+                    "Text and audio files are always summarized as text."
                 ),
             )
+            upload_ttl = _upload_retention(settings, visual)
+            mode_slot.caption(_mode_note({"visual": visual, "openai_upload_ttl_seconds": upload_ttl}))
 
             sidecar = st.selectbox(
                 "Transcript sidecar",
@@ -232,10 +317,21 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
                 args=("sidecar_order",),
                 disabled=sidecar == "none",
             )
+            st.button(
+                "Clear saved work",
+                on_click=_clear_saved_work,
+                disabled=st.session_state.get("active_job") is not None,
+                use_container_width=True,
+                key="clear_saved_work",
+                help=(
+                    "Forget the media, transcripts and answers this session saved for reuse. "
+                    "The history stays."
+                ),
+            )
 
         use_jev_prefiltering = st.checkbox(
             "Use JEV prefiltering",
-            value=bool(settings["use_jev_prefiltering"]),
+            **_sticky("use_jev_prefiltering", bool(settings["use_jev_prefiltering"])),
             help="Select original passages before summarization. The summary model and style stay unchanged.",
         )
         jev_provider = settings["jev_provider"]
@@ -246,17 +342,19 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
             if jev_names:
                 jev_provider = st.selectbox(
                     "JEV provider", jev_names,
-                    index=jev_names.index(jev_provider) if jev_provider in jev_names else 0,
+                    **_sticky("jev_provider", jev_provider if jev_provider in jev_names else jev_names[0]),
                 )
             else:
                 st.warning("Need an OpenRouter or TypeSafe provider, e.g. openrouter.")
             jev_include = st.text_area(
-                "I want to include only…", value=jev_include, max_chars=2000,
+                "I want to include only…", max_chars=2000,
+                **_sticky("jev_include", str(jev_include or "")),
                 placeholder="a particular concept about this video to filter",
                 help="Blank: general relevance. Otherwise, select passages about this subject, even if it is not the main topic.",
             )
             jev_exclude = st.text_area(
-                "I want to exclude…", value=jev_exclude, max_chars=2000,
+                "I want to exclude…", max_chars=2000,
+                **_sticky("jev_exclude", str(jev_exclude or "")),
                 placeholder="Sponsorship and self-promotion",
                 help="Blank: no additional exclusions. Exclusions take priority over inclusions, including mixed passages.",
             )
@@ -296,7 +394,6 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
                     use_container_width=True,
                 ):
                     st.session_state.show_history_item = i
-                    st.session_state.current_summary = None
 
     return {
         "provider": selected_provider,
@@ -309,6 +406,7 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
         "whisper_model": whisper_model,
         "speed": speed,
         "visual": visual,
+        "openai_upload_ttl_seconds": upload_ttl,
         "sidecar": sidecar,
         "sidecar_order": sidecar_order,
         "use_jev_prefiltering": use_jev_prefiltering,
@@ -325,10 +423,18 @@ def _remove_quietly(path):
         pass
 
 
-def _start_job(source, display_name, source_type, force_download, sidebar, file_config, cleanup=None):
+def _start_job(
+    source, display_name, source_type, force_download, sidebar, file_config,
+    cleanup=None, source_id=None, run_options=None,
+):
+    """Start the worker. ``run_options`` may set ``regenerate`` or ``refresh`` for this run."""
     if st.session_state.get("active_job") is not None:
         raise RuntimeError("A summarization is already running.")
     config = job_config(source, source_type, force_download, sidebar, file_config)
+    config["cache_scope"] = cache_scope()
+    if source_id:
+        config["cache_source_id"] = source_id
+    config.update(run_options or {})
     job = SummarizeJob(
         lambda status: run_summarization(config, status),
         context={
@@ -340,6 +446,7 @@ def _start_job(source, display_name, source_type, force_download, sidebar, file_
         },
     )
     st.session_state["active_job"] = job
+    st.session_state["last_job"] = None
     return job
 
 
@@ -360,51 +467,120 @@ def _await_job(job, status_ctx):
         job.wait(0.5)
 
 
-def _store_job_result(job, status_ctx):
-    """Persist a finished job into session state / disk."""
-    context = job.context
+def _job_outcome(job):
+    """Turn a finished job into its history item and status, saving it to disk if asked."""
+    outcome = {"item": None, "error": None, "details": None, "warning": None, "logs": job.logs_since()}
+    if job.error is not None:
+        outcome.update(error=str(job.error), details=job.traceback_text)
+        return outcome
     try:
-        if job.error is not None:
-            raise job.error
-        config = context["config"]
-        summary = job.result
-        add_to_history(context["display_name"], context["provider"], config["prompt_type"], summary)
-        st.session_state.current_summary = summary
-        st.session_state.current_transcript = (
-            get_cached_transcript(config)[0]
-            if config["cache_transcript"] and not config["visual"] else None
-        )
-        st.session_state.current_meta = {
-            "source": context["display_name"],
-            "style": config["prompt_type"],
-            "model": config.get("model"),
-        }
-        st.session_state.history[0]["transcript"] = st.session_state.current_transcript
-        st.session_state.history[0]["meta"] = st.session_state.current_meta
+        _add_result(outcome, job)
+    except Exception as exc:  # otherwise the job would stay active and fail on every rerun
+        outcome.update(error=str(exc), details=traceback.format_exc())
+    return outcome
+
+
+def _add_result(outcome, job):
+    context, config = job.context, job.context["config"]
+    source, summary = context["display_name"], job.result
+    transcript = None
+    if config["cache_transcript"] and not config["visual"]:
+        # A refresh must skip the cache while running, not when reading its own transcript.
+        lookup = {**config, "refresh": False} if config.get("refresh") else config
+        try:
+            transcript = get_cached_transcript(lookup)[0]
+        except (OSError, UnicodeError):
+            pass  # an unreadable cache file must not hide the finished summary
+    meta = {
+        "source": source,
+        "style": config["prompt_type"],
+        "model": config.get("model"),
+        "mode": "Video" if config["visual"] else "Transcript",
+        "generated_at": datetime.now(),
+        "incomplete": bool(config.get("incomplete")),
+    }
+    outcome["item"] = history_item(source, summary, meta, context["provider"], transcript)
+    if context["keep_history"]:
+        try:
+            save_summary_to_disk(source, summary, config["output_dir"], meta)
+        except OSError as exc:
+            outcome["warning"] = f"The summary is ready, but could not be saved to disk: {exc}"
+
+
+def _store_job_result(job):
+    """Move a finished job into session state.
+
+    Session state access can be interrupted by a rerun. The outcome is built
+    once and the job released last, so an interrupted store is simply repeated.
+    """
+    outcome = job.context.get("outcome")
+    if outcome is None:
+        outcome = job.context["outcome"] = _job_outcome(job)
+    item = outcome["item"]
+    if item is not None:
+        older = [entry for entry in st.session_state.history if entry is not item]
+        st.session_state.history = [item, *older][:HISTORY_LIMIT]
+        st.session_state.current_summary = item["summary"]
+        st.session_state.current_transcript = item["transcript"]
+        st.session_state.current_meta = item["meta"]
         st.session_state.show_history_item = None
-        if context["keep_history"]:
-            save_summary_to_disk(context["display_name"], summary, config["output_dir"])
-    finally:
-        st.session_state["active_job"] = None
-    # No UI calls until the result is stored: they can interrupt for a rerun.
-    status_ctx.update(label="Complete", state="complete", expanded=False)
+    st.session_state["last_job"] = outcome
+    st.session_state["active_job"] = None
+
+
+def _render_last_job(outcome):
+    failed = outcome["error"] is not None
+    with st.status(
+        "Failed" if failed else "Complete",
+        state="error" if failed else "complete",
+        expanded=failed,
+    ):
+        for line in outcome["logs"]:
+            st.write(line)
+        if failed:
+            st.error(f"Error: {outcome['error']}")
+            with st.expander("Details"):
+                st.code(outcome["details"])
+    if outcome["warning"]:
+        st.warning(outcome["warning"])
 
 
 def _render_active_job():
-    """The only status renderer, used for both new and resumed jobs."""
+    """The only status renderer, used for new, resumed and finished jobs.
+
+    Returns True when a job just finished: the controls drawn before this
+    point still show it as running, so the page must be redrawn.
+    """
     job = st.session_state.get("active_job")
     if job is None:
-        return
+        if st.session_state.get("last_job"):
+            _render_last_job(st.session_state["last_job"])
+        return False
     status_ctx = st.status("Processing...", expanded=False)
     with status_ctx:
-        try:
-            _await_job(job, status_ctx)
-            _store_job_result(job, status_ctx)
-        except Exception as e:
-            status_ctx.update(label="Failed", state="error", expanded=True)
-            st.error(f"Error: {str(e)}")
-            with st.expander("Details"):
-                st.code(job.traceback_text or traceback.format_exc())
+        _await_job(job, status_ctx)
+    _store_job_result(job)
+    return True
+
+
+def _run_again_options(key, disabled):
+    """Buttons that deliberately skip saved work; returns the clicked one's run options."""
+    with st.expander("Run again"):
+        st.caption("Run reuses matching work saved in this session. These options do not.")
+        again_col, refresh_col = st.columns(2)
+        with again_col:
+            regenerate = st.button(
+                "Generate again", key=f"regenerate_{key}", disabled=disabled, use_container_width=True,
+                help="Ask the model for a new answer. Keeps the saved media and transcript.",
+            )
+        with refresh_col:
+            refresh = st.button(
+                "Refresh source", key=f"refresh_{key}", disabled=disabled, use_container_width=True,
+                help="Fetch and process the source again, then ask the model for a new answer.",
+            )
+    if refresh:
+        return {"refresh": True}
+    return {"regenerate": True} if regenerate else None
 
 
 def _render_url_tab(sidebar, file_config):
@@ -421,15 +597,22 @@ def _render_url_tab(sidebar, file_config):
             disabled=st.session_state.get("active_job") is not None,
         )
 
-    if url_btn and video_url:
+    st.caption(_run_note(sidebar, video_url))
+    run_options = _run_again_options("url", st.session_state.get("active_job") is not None)
+    if (url_btn or run_options) and video_url:
         if not video_url.startswith("http"):
             st.warning("URL must start with http or https")
             return
         source_type = url_source_type(video_url)
         try:
-            _start_job(video_url, video_url, source_type, sidebar["force_download"], sidebar, file_config)
+            _start_job(
+                video_url, video_url, source_type, sidebar["force_download"], sidebar, file_config,
+                run_options=run_options,
+            )
         except ConfigurationError as exc:
             st.error(str(exc))
+        else:
+            st.rerun()  # redraw the controls as busy
 
     st.markdown(
         '<p class="composer-note">YouTube, X, TikTok, Instagram, Reddit, '
@@ -510,24 +693,27 @@ def _render_file_tab(sidebar, file_config):
 
     if uploaded_state:
         st.caption(f"Ready to run with: {uploaded_state['name']}")
+    st.caption(_run_note(sidebar, uploaded_state["name"] if uploaded_state else ""))
 
+    run_disabled = uploaded_state is None or st.session_state.get("active_job") is not None
     run_col, clear_col = st.columns([3, 1])
     with run_col:
         run_clicked = st.button(
             "Run", type="primary", use_container_width=True, key="run_file",
-            disabled=uploaded_state is None or st.session_state.get("active_job") is not None,
+            disabled=run_disabled,
         )
     with clear_col:
         clear_clicked = st.button(
             "Clear", use_container_width=True, key="clear_uploaded_file",
             disabled=uploaded_state is None,
         )
+    run_options = _run_again_options("file", run_disabled)
 
     if clear_clicked:
         clear_uploaded_file_state()
         st.rerun()
 
-    if run_clicked:
+    if run_clicked or run_options:
         if not uploaded_state:
             return
         file_ext = Path(uploaded_state["name"]).suffix.lower()
@@ -541,11 +727,14 @@ def _render_file_tab(sidebar, file_config):
                 tmp_path, uploaded_state["name"],
                 "TXT" if is_text_file else "Local File", not is_text_file,
                 sidebar, file_config, cleanup=lambda: _remove_quietly(tmp_path),
+                source_id=upload_source_id(uploaded_state["bytes"]), run_options=run_options,
             )
         except Exception as e:
             if tmp_path:
                 _remove_quietly(tmp_path)
             st.error(f"Error: {e}")
+        else:
+            st.rerun()  # redraw the controls as busy
 
 
 def _print_pdf_button(content, file_type, meta):
@@ -554,8 +743,9 @@ def _print_pdf_button(content, file_type, meta):
     The pdf settings are checked now: a mistake in them disables the button
     and says why, as a failed click would only report a generic error.
     """
-    if file_type == "transcript":
-        meta = {"source": meta.get("source")}
+    shown = ("source",) if file_type == "transcript" else ("source", "style", "model")
+    # generated_at keeps the original date when an older result is printed.
+    meta = {key: meta[key] for key in (*shown, "generated_at") if key in meta}
     settings = None
     problem = None if pdf_available() else INSTALL_HINT
     if problem is None:
@@ -625,6 +815,17 @@ def _render_result_actions(content, view, meta=None):
         st.error(published["error"])
 
 
+def _result_details(meta):
+    generated_at = meta.get("generated_at")
+    parts = (
+        meta.get("style"),
+        meta.get("model"),
+        f"{meta['mode']} mode" if meta.get("mode") else None,
+        f"{generated_at:%Y-%m-%d %H:%M}" if generated_at else None,
+    )
+    return " · ".join(part for part in parts if part)
+
+
 def _render_summary_panel():
     display_summary = None
     display_transcript = None
@@ -636,11 +837,7 @@ def _render_summary_panel():
             st.info(f"Viewing: {item['source']}")
             display_summary = item["summary"]
             display_transcript = item.get("transcript")
-            # Summaries restored from disk carry no meta: fall back to what they have.
-            display_meta = item.get("meta") or {
-                "source": item.get("source"),
-                "style": item.get("prompt_type") or None,
-            }
+            display_meta = item.get("meta") or {"source": item["source"]}
             if st.button("Close"):
                 st.session_state.show_history_item = None
                 st.rerun()
@@ -653,6 +850,10 @@ def _render_summary_panel():
         return
 
     st.divider()
+    if details := _result_details(display_meta):
+        st.caption(details)
+    if display_meta.get("incomplete"):
+        st.warning("Some sections are missing; each gap is marked [Incomplete: …]. Use Run to try them again.")
     output_tab, transcript_tab = st.tabs(["Summary", "Transcript"])
     with output_tab:
         _render_result_actions(display_summary, "OUTPUT", display_meta)
@@ -703,7 +904,9 @@ def main():
 
     # Stable location on every run; never create status panels inside tabs.
     with st.container(key="processing_status"):
-        _render_active_job()
+        job_finished = _render_active_job()
+    if job_finished:
+        st.rerun()
 
     _render_summary_panel()
 

@@ -97,8 +97,9 @@ _render_active_job()
     assert app.session_state.current_transcript == "complete cached transcript"
     assert app.session_state.history[0]["transcript"] == "complete cached transcript"
     # What the PDF header shows travels with the result, for history too.
-    meta = {"source": "Video", "style": "Questions and answers", "model": None}
-    assert app.session_state.current_meta == meta
+    meta = app.session_state.current_meta
+    assert (meta["source"], meta["style"], meta["model"]) == ("Video", "Questions and answers", None)
+    assert (meta["mode"], meta["incomplete"]) == ("Transcript", False)
     assert app.session_state.history[0]["meta"] == meta
 
 

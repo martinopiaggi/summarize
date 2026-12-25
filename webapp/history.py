@@ -1,9 +1,17 @@
 """Sidebar history: in-memory list + on-disk archive of summaries."""
 
+import json
+import re
 from datetime import datetime
 from pathlib import Path
 
-import streamlit as st
+from summarizer.pdf import parse_saved_summary
+
+HISTORY_LIMIT = 10
+
+# Last line of a saved summary. A comment, so Markdown viewers and the PDF export hide it.
+_META_RE = re.compile(r"\s*<!-- summarize: (\{[^\n]*\}) -->\s*\Z")
+_SAVED_META = {"style": str, "model": str, "mode": str, "incomplete": bool}
 
 
 def _extract_label(text: str, source: str) -> str:
@@ -40,30 +48,41 @@ def _extract_label(text: str, source: str) -> str:
     return ""
 
 
-def add_to_history(source: str, provider: str, prompt_type: str, summary: str):
-    """Push a new summary onto the in-memory history (most-recent first, capped at 10)."""
-    label = (_extract_label(summary, source) or provider).strip()
+def history_item(source: str, summary: str, meta: dict, fallback_label: str, transcript=None) -> dict:
+    """One result. ``provider`` is the short button label; the source is kept in full."""
+    label = (_extract_label(summary, source) or fallback_label).strip()
     if len(label) > 30:
         label = label[:29].rstrip() + "…"
-    st.session_state.history.insert(
-        0,
-        {
-            "source": source[:50],
-            "provider": label,
-            "prompt_type": prompt_type,
-            "summary": summary,
-            "timestamp": datetime.now().strftime("%H:%M"),
-        },
-    )
-    st.session_state.history = st.session_state.history[:10]
+    generated_at = meta.get("generated_at")
+    return {
+        "source": source,
+        "provider": label,
+        "prompt_type": meta.get("style") or "",
+        "summary": summary,
+        "timestamp": f"{generated_at:%b %d %H:%M}" if generated_at else "",
+        "transcript": transcript,
+        "meta": meta,
+    }
+
+
+def _split_saved_meta(text: str) -> tuple:
+    """(text without its metadata comment, metadata)."""
+    match = _META_RE.search(text)
+    if not match:
+        return text, {}
+    try:
+        saved = json.loads(match[1])
+    except ValueError:
+        return text, {}
+    meta = {key: saved[key] for key, kind in _SAVED_META.items() if isinstance(saved.get(key), kind)}
+    return text[:match.start()], meta
 
 
 def load_history_from_disk(output_dir: str) -> list:
     """Load summary history from the output directory."""
-    history = []
     output_path = Path(output_dir)
     if not output_path.exists():
-        return history
+        return []
 
     md_files = sorted(
         output_path.glob("*.md"),
@@ -71,54 +90,35 @@ def load_history_from_disk(output_dir: str) -> list:
         reverse=True,
     )
 
-    for f in md_files[:10]:
+    history = []
+    for f in md_files[:HISTORY_LIMIT]:
         try:
-            content = f.read_text(encoding="utf-8")
-            lines = content.split("\n")
-
-            source = ""
-            if lines and lines[0].startswith("# Summary for: "):
-                source = lines[0][len("# Summary for: "):]
-
-            timestamp = ""
-            if len(lines) > 2 and lines[2].startswith("Generated on: "):
-                ts_str = lines[2][len("Generated on: "):]
-                try:
-                    dt = datetime.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
-                    timestamp = dt.strftime("%b %d %H:%M")
-                except ValueError:
-                    timestamp = ts_str[:16]
-
-            summary_text = "\n".join(lines[4:]).strip() if len(lines) > 4 else content
-
-            label = _extract_label(summary_text, source)
-            if not label:
-                label = f.stem.rsplit("_", 2)[0]
-            label = label[:30]
-
-            history.append({
-                "source": source[:50] if source else f.stem[:50],
-                "provider": label,
-                "prompt_type": "",
-                "summary": summary_text,
-                "timestamp": timestamp or datetime.fromtimestamp(f.stat().st_mtime).strftime("%b %d %H:%M"),
-            })
-        except Exception:
+            text, meta = _split_saved_meta(f.read_text(encoding="utf-8"))
+            modified = datetime.fromtimestamp(f.stat().st_mtime)
+        except (OSError, UnicodeError):
             continue
-
+        summary, source, generated_at = parse_saved_summary(text)
+        source = source or f.stem
+        meta.update(source=source, generated_at=generated_at or modified)
+        history.append(history_item(source, summary.strip(), meta, f.stem.rsplit("_", 2)[0]))
     return history
 
 
-def save_summary_to_disk(source: str, summary: str, output_dir: str):
-    """Save summary to the output directory (same format as CLI)."""
+def save_summary_to_disk(source: str, summary: str, output_dir: str, meta: dict):
+    """Save summary to the output directory (CLI format plus a metadata comment)."""
     output_path = Path(output_dir)
     output_path.mkdir(parents=True, exist_ok=True)
 
-    ts = datetime.now()
+    ts = meta["generated_at"]
     clean_source = source.split("?")[0].split("/")[-1]
     if not clean_source:
         clean_source = "summary"
     filename = f"{clean_source}_{ts.strftime('%Y%m%d_%H%M%S')}.md"
 
     header = f"# Summary for: {source}\n\nGenerated on: {ts.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-    (output_path / filename).write_text(header + summary, encoding="utf-8")
+    saved = json.dumps({key: meta[key] for key in _SAVED_META if meta.get(key)}, ensure_ascii=False)
+    # "--" and ">" could end the comment early.
+    saved = saved.replace("--", "-\\u002d").replace(">", "\\u003e")
+    (output_path / filename).write_text(
+        f"{header}{summary}\n\n<!-- summarize: {saved} -->\n", encoding="utf-8"
+    )
