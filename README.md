@@ -39,7 +39,13 @@ summarizer --source "https://www.youtube.com/watch?v=arj7oStGLkU"
 
 Output: `summaries/watch_YYYYMMDD_HHMMSS.md`. 
 
-Configuration lives in `summarizer.yaml` and `.env`. 
+Configuration lives in `summarizer.yaml` and `.env`.
+
+For videos without dialogue, the `openai-vision` preset uploads the video to OpenAI instead of transcribing audio. It uses `OPENAI_API_KEY` and defaults to **Distill Wisdom**.
+
+```bash
+summarizer --type "Local File" --source "./clip.mp4" --provider openai-vision
+```
 
 ### [Telegram bot](https://summarize.martino.im/integrations/telegram)
 

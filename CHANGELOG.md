@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `openai-vision` preset enables visual mode and defaults to **Distill Wisdom** in the example, Docker and `--init-config` configurations.
 - Direct OpenAI support for `gpt-6.3-astra`. Transcript summaries use Responses. Visual mode uploads MP4 segments to Files, uses `video_read` in Responses and requests deletion after each segment.
 
 ### Fixed

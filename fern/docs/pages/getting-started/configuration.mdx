@@ -54,12 +54,17 @@ providers:
     model: google/gemini-3.1-flash-lite
     visual-input-mode: url
 
-  openai:
+  openai: &openai
     base_url: https://api.openai.com/v1
     model: gpt-6.3-astra
     visual-input-mode: upload
     visual-max-size-mb: 480
     visual-max-duration-seconds: 600
+
+  openai-vision:
+    <<: *openai
+    visual: true
+    prompt-type: Distill Wisdom
 
   nvidia:
     base_url: https://integrate.api.nvidia.com/v1

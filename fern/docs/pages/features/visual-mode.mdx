@@ -82,12 +82,17 @@ defaults:
 
 ```yaml
 providers:
-  openai:
+  openai: &openai
     base_url: https://api.openai.com/v1
     model: gpt-6.3-astra
     visual-input-mode: upload
     visual-max-size-mb: 480
     visual-max-duration-seconds: 600
+
+  openai-vision:
+    <<: *openai
+    visual: true
+    prompt-type: Distill Wisdom
 
   openrouter-video:
     base_url: https://openrouter.ai/api/v1
@@ -105,8 +110,13 @@ providers:
 
 ## CLI Examples
 
+The `openai-vision` preset inherits the model and upload limits from `openai`. It enables visual mode and selects **Distill Wisdom**. For an existing config, add `&openai` to the `openai:` line and copy the `openai-vision` block above. Use `--prompt-type` to choose another style.
+
 ```bash
-# Direct OpenAI with the provider configured above
+# Analyze a silent video without transcription
+python -m summarizer --type "Local File" --source "./clip.mp4" --provider openai-vision
+
+# Enable visual mode without changing the configured summary style
 python -m summarizer --source "URL" --provider openai --visual
 
 # YouTube video via NVIDIA visual mode

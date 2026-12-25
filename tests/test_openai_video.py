@@ -43,14 +43,23 @@ def test_openai_profile(monkeypatch):
         get_visual_profile(dict(other, visual_input_mode="upload"))
 
 
-def test_openai_upload_provider_limits(monkeypatch, tmp_path):
+def test_openai_provider_presets(monkeypatch, tmp_path):
     root = Path(__file__).resolve().parents[1]
     example = config_file.load_config_file(root / "summarizer.example.yaml")
     docker = config_file.load_config_file(root / "summarizer.docker.yaml")
     monkeypatch.setattr(config_file, "__file__", str(tmp_path / "summarizer/config_file.py"))
     installed = yaml.safe_load(config_file.create_example_config())
-    for other in (docker, installed):
-        assert other["providers"]["openai"] == example["providers"]["openai"]
+    for template in (example, docker, installed):
+        assert template["providers"]["openai"] == example["providers"]["openai"]
+        regular = merge_configs(template, {"provider": "openai"})
+        assert regular["visual"] is False
+        assert regular["prompt_type"] == template["defaults"]["prompt-type"]
+        vision = merge_configs(template, {"provider": "openai-vision"})
+        assert vision["visual"] is True
+        assert vision["prompt_type"] == "Distill Wisdom"
+        assert vision["model"] == regular["model"]
+        assert get_visual_profile(vision) == get_visual_profile(regular)
+
     config = merge_configs(example, {"provider": "openai", "visual": True})
     profile = get_visual_profile(config)
     assert profile["visual_input_mode"] == "upload"
