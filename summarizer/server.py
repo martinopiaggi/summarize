@@ -264,6 +264,8 @@ def _run_summary(
             config["jev_provider_config"] = resolve_provider(config, merged.get("_providers", {}))
         summary = main(config)
         metadata = {key: config.get(key) for key in ("model", "prompt_type")}
+        if req.output_format == "json":
+            metadata.update(incomplete=bool(config.get("incomplete")), sections=config.get("sections", []))
         return SummarizeResponse(
             success=True,
             source=name,

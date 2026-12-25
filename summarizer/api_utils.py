@@ -90,7 +90,7 @@ def format_output(summary: str, source: str, format_type: str, metadata: dict) -
             "prompt_type": metadata.get("prompt_type", ""),
             "model": metadata.get("model", ""),
             "summary": summary,
-            **{k: metadata[k] for k in ("mode", "incomplete") if k in metadata},
+            **{k: metadata[k] for k in ("mode", "incomplete", "sections") if k in metadata},
         }
         return json.dumps(output, indent=2, ensure_ascii=False)
 

@@ -159,7 +159,7 @@ summarizer --source "URL" --no-save -f json > summary.json
 summarizer --source "URL" --no-save -f pdf > summary.pdf
 ```
 
-With `--no-save -f json`, one source produces an object. Multiple sources produce one JSON array of the available results in input order, including incomplete ones. Failed sources without results are omitted. With `--no-save`, text is UTF-8; PDF output requires redirection and rejects multiple sources. Check the exit status before consuming the result: a failed or incomplete source makes the command exit nonzero, even if it wrote a partial summary. If PDF rendering fails after generation, the CLI outputs Markdown instead and exits nonzero.
+With `--no-save -f json`, one source produces an object. Multiple sources produce one JSON array of the available results in input order, including incomplete ones. Failed sources without results are omitted. Each JSON result has an `incomplete` flag and an ordered `sections` list, with `index`, `timestamp`, `status` and `error`. Status is `complete`, `empty`, `truncated`, `failed`, `skipped` or `uncertain`. With `--no-save`, text is UTF-8; PDF output requires redirection and rejects multiple sources. Check the exit status before consuming the result: a failed or incomplete source makes the command exit nonzero, even if it wrote a partial summary. If PDF rendering fails after generation, the CLI outputs Markdown instead and exits nonzero.
 
 ## Output Formats
 

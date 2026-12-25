@@ -352,6 +352,7 @@ def process_url(
             "mode": "visual" if config.get("visual") else "transcript",
             "model": config.get("model", ""),
             "incomplete": not complete,
+            "sections": config.get("sections", []),
         }
         if output_format == "pdf":
             try:

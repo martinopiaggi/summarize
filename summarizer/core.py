@@ -12,18 +12,17 @@ from .api import (
     format_summary_with_timestamps,
     process_chunks,
 )
-from .chat import mark_incomplete
 from .config import DEFAULT_CONFIG, get_api_key, validate_config
 from .exceptions import (
     APIError,
     ConfigurationError,
-    IncompleteSection,
     SummarizerError,
     TranscriptError,
 )
 from .openai_responses import uses_responses
 from .progress import print_status
 from .prompts import load_prompt_template
+from .sections import Sections
 from .transcription import get_transcript
 
 
@@ -38,13 +37,15 @@ async def _visual(config):
         async def submit_url():
             return await visual_api.process_video(config, url, profile)
 
+        sections = Sections(config)
         try:
-            return await reuse.analysis(config, ("url", url, visual_api._visual_prompts(config)), submit_url)
-        except IncompleteSection as exc:
-            if not exc.text:
-                raise
-            config["incomplete"] = True
-            return mark_incomplete(exc.text, "video", str(exc))
+            answer = await reuse.analysis(config, ("url", url, visual_api._visual_prompts(config)), submit_url)
+            if not answer.strip() and config.get("prompt_type") not in EMPTY_ANSWER_PROMPTS:
+                raise APIError("Empty video summary")
+            sections.add(1, "", "video", answer)
+        except APIError as exc:
+            sections.add(1, "", "video", exc)
+        return format_summary_with_timestamps(sections.finish(), config)
 
     with media_cache.segments(config, profile) as segments:
         summaries = await visual_api.process_video_segments(config, segments, profile)
@@ -85,6 +86,7 @@ async def _run(config, template):
 def main(config: dict) -> str:
     verbose = config.get("verbose", False)
     config["incomplete"] = False
+    config["sections"] = []
     try:
         validate_config(config)
         template = load_prompt_template(config.get("prompt_type", DEFAULT_CONFIG["prompt_type"]))

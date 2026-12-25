@@ -90,9 +90,11 @@ def test_resuming_three_segments_only_retries_the_failed_one(config, video):
     partial = core.main(config)
     assert config["incomplete"] and "first" in partial and "second" in partial
     assert "[Incomplete: segment 3/3: rejected]" in partial
+    assert [section["status"] for section in config["sections"]] == ["complete", "complete", "failed"]
     full = core.main(config)
     assert not config["incomplete"] and full.endswith("third") and full.startswith("00:00:00\n\nfirst")
     assert core.main(config) == full
+    assert [section["status"] for section in config["sections"]] == ["complete"] * 3
     assert [op.call_count for op in video] == [1, 3, 4, 4, 4]
 
 
@@ -237,6 +239,7 @@ def test_uncertain_generation_requires_explicit_replay(config, monkeypatch):
     for _ in range(2):
         with pytest.raises(UncertainRequest, match="regenerate"):
             core.main(config)
+        assert config["sections"][0]["status"] == "uncertain"
     assert send.call_count == 1
     assert core.main(dict(config, regenerate=True)) == "explicitly retried"
     assert core.main(config) == "explicitly retried" and send.call_count == 2

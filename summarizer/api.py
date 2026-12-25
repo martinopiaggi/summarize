@@ -10,7 +10,6 @@ from .chat import (
     REJECTED_STATUSES,
     RETRYABLE_STATUSES,
     finish_answer,
-    mark_incomplete,
     parse_response_content,  # noqa: F401 - part of this module's public imports
     request_chat,
 )
@@ -18,14 +17,13 @@ from .config import DEFAULT_CONFIG, MIN_CHUNK_SIZE
 from .exceptions import (
     APIError,
     ConfigurationError,
-    IncompleteSection,
     ProviderRejected,
-    SummarizerError,
     UncertainRequest,
 )
 from .openai_responses import request_summary, uses_responses
 from .progress import ProgressBar, SimpleProgress, print_status
 from .proxy import get_proxy_url, should_proxy_url
+from .sections import Sections
 
 logger = logging.getLogger(__name__)
 
@@ -353,42 +351,31 @@ async def process_chunks(
         raise APIError("No valid content chunks to process")
 
     print_status(f"Processing {len(sections)} chunks using {config.get('model', 'unknown model')}", "PROCESSING", verbose)
-    has_text = False
+    completed_sections = Sections(config)
     try:
         outcomes = await asyncio.gather(
             *(summarize(text) for _, _, text in sections), return_exceptions=True
         )
 
-        results = []
-        errors = []
         for (index, timestamp, _), outcome in zip(sections, outcomes):
-            if isinstance(outcome, Exception):
-                reason = str(outcome) if isinstance(outcome, SummarizerError) else type(outcome).__name__
-                logger.error("Section %d of %d: %s", index, len(chunks), reason)
-                errors.append(outcome)
-                partial = outcome.text if isinstance(outcome, IncompleteSection) else ""
-                has_text = has_text or bool(partial.strip())
-                label = f"section {index} of {len(chunks)}"
-                results.append((timestamp, mark_incomplete(partial, label, reason)))
-            elif isinstance(outcome, BaseException):
+            if isinstance(outcome, BaseException) and not isinstance(outcome, Exception):
                 raise outcome
-            elif outcome.strip():
-                has_text = True
-                results.append((timestamp, outcome))
+            label = f"section {index} of {len(chunks)}"
+            skipped = isinstance(outcome, ProviderRejected) and outcome in completed_sections.errors
+            completed_sections.add(index, timestamp, label, outcome, skipped=skipped)
+            if isinstance(outcome, Exception):
+                logger.error("%s: %s", label, completed_sections.records[-1]["error"])
     finally:
         if not verbose:
-            progress.finish(has_text)
+            progress.finish(completed_sections.has_text)
 
+    failed = len(completed_sections.errors)
     print_status(
-        f"Completed processing {len(sections) - len(errors)}/{len(sections)} chunks",
-        "WARNING" if errors else "SUCCESS",
+        f"Completed processing {len(sections) - failed}/{len(sections)} chunks",
+        "WARNING" if failed else "SUCCESS",
         verbose,
     )
-    if errors and not has_text:
-        raise rejection or errors[0]
-    if errors:
-        config["incomplete"] = True
-    return results
+    return completed_sections.finish()
 
 
 def format_youtube_timestamp(timestamp: str, url: str) -> str:

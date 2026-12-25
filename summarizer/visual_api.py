@@ -4,12 +4,13 @@ import os
 import re
 
 from . import reuse
-from .chat import mark_incomplete, request_chat
+from .chat import request_chat
 from .config import DEFAULT_CONFIG
 from .exceptions import APIError, ConfigurationError
 from .openai_video import summarize_openai_video, uses_openai_files
 from .progress import print_status
 from .prompts import load_prompt_template
+from .sections import Sections
 
 
 def _visual_prompts(config: dict) -> tuple[str, str]:
@@ -97,17 +98,16 @@ async def process_video(config: dict, video_path: str, profile: dict, max_retrie
 
 
 async def process_video_segments(config: dict, segments: list[dict], profile: dict, max_retries: int = 3):
-    from .exceptions import IncompleteSection, ProviderRejected
+    from .exceptions import ProviderRejected
 
-    results = []
-    first_error = None
+    sections = Sections(config)
     stopped = False
-    successes = 0
     for segment in segments:
         start, end = segment["timestamp"], segment["end_timestamp"]
         number = f"{segment['index']}/{segment['total']}"
+        label = f"segment {number}"
         if stopped:
-            results.append((start, f"[Incomplete: segment {number} not attempted]"))
+            sections.add(segment["index"], start, label, APIError("not attempted"), skipped=True)
             continue
         job = dict(
             config,
@@ -136,23 +136,11 @@ async def process_video_segments(config: dict, segments: list[dict], profile: di
                 summary = await reuse.analysis(config, identity, submit)
             else:
                 summary = await submit()
-            if not summary or not summary.strip():
-                if config.get("prompt_type") == "Concise Tweets":
-                    continue
+            if not summary.strip() and config.get("prompt_type") != "Concise Tweets":
                 raise APIError("Empty video summary")
-            results.append((start, summary.strip()))
-            successes += 1
+            sections.add(segment["index"], start, label, summary)
         except (APIError, OSError) as exc:
-            first_error = first_error or exc
             stopped = isinstance(exc, ProviderRejected)
-            partial = exc.text if isinstance(exc, IncompleteSection) else ""
-            reason = "truncated" if partial else "failed"
-            message = str(exc) if isinstance(exc, APIError) else "could not read video segment"
-            results.append((start, mark_incomplete(partial, f"segment {number}", message)))
-            successes += bool(partial)
-            print_status(f"Segment {number} {reason}: {exc}", "WARNING", config.get("verbose", False))
-    if first_error and not successes:
-        raise first_error
-    if first_error:
-        config["incomplete"] = True
-    return results
+            sections.add(segment["index"], start, label, exc)
+            print_status(f"Segment {number}: {sections.records[-1]['error']}", "WARNING", config.get("verbose", False))
+    return sections.finish()
