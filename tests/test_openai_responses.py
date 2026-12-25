@@ -139,5 +139,9 @@ def test_partial_success_preserves_good_chunks(monkeypatch):
         return completed()
 
     assert run_chunks(monkeypatch, respond, "First chunk", "Second chunk") == [
+        (
+            "00:00:00",
+            "[Incomplete: section 1 of 2: OpenAI response incomplete: max_output_tokens]",
+        ),
         ("00:00:01", "**Domanda?**\nRisposta")
     ]

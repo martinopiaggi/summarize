@@ -199,14 +199,57 @@ class TestLiteLLMErrors:
             asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
         assert _fake_litellm.acompletion.call_count == 3
 
-    def test_timeout_retried(self):
+    def test_timeout_not_replayed(self):
         from summarizer.api import process_chunk
         from summarizer.exceptions import APIError
 
         _fake_litellm.acompletion.side_effect = _Timeout("timed out")
-        with pytest.raises(APIError, match="after 3 attempts"):
+        with pytest.raises(APIError, match="LiteLLM request failed"):
             asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
-        assert _fake_litellm.acompletion.call_count == 3
+        assert _fake_litellm.acompletion.call_count == 1
+
+    def test_provider_sdk_retries_are_disabled(self):
+        from summarizer.api import process_chunk
+
+        asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
+        assert _fake_litellm.acompletion.call_args[1]["max_retries"] == 0
+
+    def test_truncated_answer_keeps_its_text(self):
+        from summarizer.api import process_chunk
+        from summarizer.exceptions import IncompleteSection
+
+        response = _make_response("Half an ans")
+        response.choices[0].finish_reason = "length"
+        _fake_litellm.acompletion.return_value = response
+        with pytest.raises(IncompleteSection) as caught:
+            asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
+        assert caught.value.text == "Half an ans"
+
+    def test_auth_error_stops_queued_sections(self):
+        from summarizer.api import process_chunks
+        from summarizer.exceptions import ProviderRejected
+
+        _fake_litellm.acompletion.side_effect = _AuthenticationError("Invalid key sk-test-123")
+        config = {**LITELLM_CONFIG, "parallel_api_calls": 1}
+        with pytest.raises(ProviderRejected) as caught:
+            asyncio.run(process_chunks([("", "A"), ("", "B"), ("", "C")], TEMPLATE, config))
+        assert _fake_litellm.acompletion.call_count == 1
+        assert "sk-test-123" not in str(caught.value)
+
+    def test_failed_section_is_marked_and_others_survive(self):
+        from summarizer.api import process_chunks
+
+        async def answer(**kwargs):
+            if kwargs["messages"][1]["content"].endswith("B"):
+                raise _BadRequestError("context_length_exceeded")
+            return _make_response("fine")
+
+        _fake_litellm.acompletion.side_effect = answer
+        result = asyncio.run(
+            process_chunks([("", "A"), ("", "B"), ("", "C")], TEMPLATE, LITELLM_CONFIG)
+        )
+        assert [text for _, text in result][::2] == ["fine", "fine"]
+        assert result[1][1].startswith("[Incomplete: section 2 of 3: LiteLLM request failed")
 
     def test_empty_response_returns_empty(self):
         from summarizer.api import process_chunk

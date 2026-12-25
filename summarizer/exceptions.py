@@ -49,3 +49,16 @@ class VisualModeError(SummarizerError):
 class VideoValidationError(VisualModeError):
     """Raised when a video fails provider limit checks."""
     pass
+
+
+class ProviderRejected(APIError):
+    """Raised for permanent provider-wide failures, where any other section would fail too."""
+    pass
+
+
+class IncompleteSection(APIError):
+    """Raised when a response stopped early. ``text`` holds what the model did write."""
+
+    def __init__(self, text: str, reason: str = "the response reached the output token limit"):
+        super().__init__(reason)
+        self.text = text
