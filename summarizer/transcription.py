@@ -397,6 +397,8 @@ def _fetch_local_transcript(config: dict) -> str:
                 print_status(f"Captions failed: {exc}", "WARNING", verbose)
                 print_status("Falling back to audio transcription", "PROCESSING", verbose)
 
+    if source_type == "Local File" and not os.path.isfile(source_path):
+        raise TranscriptError(f"Local file not found: {source_path}")
     check_whisper_prerequisites(transcription_method)
 
     with TemporaryDirectory(prefix="summarizer_") as temp_dir:

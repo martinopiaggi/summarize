@@ -8,7 +8,7 @@ from typing import Any, Dict, Optional
 
 import aiohttp
 
-from .exceptions import APIError, IncompleteSection, ProviderRejected
+from .exceptions import APIError, IncompleteSection, ProviderRejected, UncertainRequest
 from .openai_responses import _code
 from .proxy import get_proxy_url, should_proxy_url
 
@@ -62,11 +62,15 @@ def asks_for_input(text: str) -> bool:
 
 def finish_answer(text: str, finish_reason: Any) -> str:
     """Return a complete answer, or raise IncompleteSection when it was cut off."""
+    if not isinstance(text, str):
+        raise APIError("The provider returned no text content")
     text = text.strip()
     reason = _STOP_REASONS.get(finish_reason) if isinstance(finish_reason, str) else None
     if reason:
         raise IncompleteSection(text, reason)
-    return "" if asks_for_input(text) else text
+    if asks_for_input(text):
+        raise APIError("The model requested missing input")
+    return text
 
 
 def mark_incomplete(text: str, label: str, reason: str) -> str:
@@ -114,13 +118,15 @@ def parse_response_content(response: Dict[str, Any], base_url: str) -> str:
         base_url: API base URL for provider detection
 
     Returns:
-        Cleaned content string, empty when the model returned none
+        Cleaned content string. Missing or non-text content is invalid.
     """
     try:
         content = response["choices"][0]["message"].get("content")
     except (KeyError, IndexError, TypeError, AttributeError):
         raise APIError("API returned an invalid response") from None
-    content = content.strip() if isinstance(content, str) else ""
+    if not isinstance(content, str):
+        raise APIError("The provider returned no text content")
+    content = content.strip()
 
     # Handle Perplexity's chain-of-thought reasoning
     if "perplexity" in base_url.lower():
@@ -141,6 +147,8 @@ def _status_error(status: Any, body: Any) -> APIError:
     metadata = error.get("metadata")
     # OpenRouter also answers 403 when moderation flags one particular input.
     flagged = isinstance(metadata, dict) and "flagged_input" in metadata
+    if status in (408, 504):
+        return UncertainRequest(message)
     if (status in REJECTED_STATUSES and not flagged) or code == "insufficient_quota":
         return ProviderRejected(message)
     return APIError(message)
@@ -157,7 +165,7 @@ def _parse_answer(result: Any, base_url: str) -> str:
 
     content = parse_response_content(result, base_url)
     citations = result.get("citations")
-    if content and citations:
+    if content and isinstance(citations, list):
         content += "\n\nSources:\n" + "".join(
             f"{index}. {citation}\n" for index, citation in enumerate(citations, start=1)
         )
@@ -203,6 +211,7 @@ async def request_chat(
                     json=payload,
                     proxy=proxy,
                     timeout=aiohttp.ClientTimeout(total=timeout),
+                    allow_redirects=False,
                 ) as response:
                     status = response.status
                     try:
@@ -210,7 +219,7 @@ async def request_chat(
                     except ValueError:
                         pass  # not JSON
             except asyncio.TimeoutError:
-                raise APIError(
+                raise UncertainRequest(
                     f"API request timed out after {timeout:g}s (not retried: it may have been processed)"
                 ) from None
             except aiohttp.ClientError as exc:
@@ -219,7 +228,9 @@ async def request_chat(
                     exc, aiohttp.ClientSSLError
                 )
                 if not never_sent:
-                    raise error from None
+                    if isinstance(exc, aiohttp.ClientConnectorError):
+                        raise error from None
+                    raise UncertainRequest(str(error)) from None
             else:
                 if 200 <= status < 300:
                     break

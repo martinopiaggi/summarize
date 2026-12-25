@@ -85,6 +85,7 @@ defaults:
   # Reuse prepared media and finished summaries on repeat runs; these are the defaults.
   # cache-media: true
   # cache-results: true
+  # cache-results-persist: false  # opt in to local summary checkpoints across restarts
   # cache-ttl-seconds: 1800
   # cache-max-mb: 1024
   # Keep uploaded video on OpenAI for reuse: 3600-2592000 seconds. 0 deletes it after each run.
@@ -93,3 +94,4 @@ defaults:
   visual-compression: off
   visual-chunk-seconds: auto
   visual-chunk-overlap-seconds: 0
+  # visual-max-temp-mb: 4096  # maximum space for normalized and split video per run

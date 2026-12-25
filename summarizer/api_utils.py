@@ -6,11 +6,14 @@ the command-line interface and the FastAPI server, ensuring they stay in sync.
 
 import json
 from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any, Dict, List
 
 from .config import DEFAULT_CONFIG
 from .downloaders import is_youtube_url
 from .handlers import shared_link_type
+from .output import saved_markdown
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -36,6 +39,26 @@ DEFAULT_MAX_UPLOAD_MB: int = 500
 TEXT_EXTENSIONS = frozenset({
     ".txt", ".md", ".vtt", ".srt", ".csv", ".log", ".rst", ".html", ".xml", ".json"
 })
+
+
+# Extensions that never hold video. Containers such as .mp4, .webm and .ogg may, so they are left out.
+AUDIO_ONLY_EXTENSIONS = frozenset({
+    ".aac", ".aif", ".aiff", ".flac", ".m4a", ".mp3", ".oga", ".opus", ".wav", ".wma"
+})
+
+
+def has_no_video(source: str, source_type: str) -> bool:
+    """Whether a source is known to be text or audio, which a video endpoint cannot use."""
+    if source_type == "TXT":
+        return True
+    if source_type == "Local File":
+        return Path(source).suffix.lower() in AUDIO_ONLY_EXTENSIONS | TEXT_EXTENSIONS
+    if source_type == "Video URL":
+        try:
+            return Path(urlsplit(source).path).suffix.lower() in AUDIO_ONLY_EXTENSIONS
+        except ValueError:  # malformed URL: the pipeline reports it
+            return False
+    return False
 
 
 def url_source_type(url: str) -> str:
@@ -67,6 +90,7 @@ def format_output(summary: str, source: str, format_type: str, metadata: dict) -
             "prompt_type": metadata.get("prompt_type", ""),
             "model": metadata.get("model", ""),
             "summary": summary,
+            **{k: metadata[k] for k in ("mode", "incomplete") if k in metadata},
         }
         return json.dumps(output, indent=2, ensure_ascii=False)
 
@@ -114,11 +138,7 @@ def format_output(summary: str, source: str, format_type: str, metadata: dict) -
 </html>"""
 
     else:  # markdown (default)
-        return f"""# Summary for: {source}
-
-Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-
-{summary}"""
+        return saved_markdown(source, summary, metadata if "mode" in metadata else {})
 
 
 def get_file_extension(format_type: str) -> str:
@@ -152,6 +172,8 @@ def build_runtime_config(
     """
     config = {key: merged.get(key, default) for key, default in DEFAULT_CONFIG.items()}
     config.update(
+        cache_scope="local",
+        cache_source_id=None,
         source_url_or_path=source,
         type_of_source=type_of_source,
         use_youtube_captions=not force_download and type_of_source == "YouTube Video",
@@ -172,7 +194,7 @@ def redact_provider_config(provider_cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Return a copy of provider config with sensitive keys redacted."""
     return {
         key: "***REDACTED***" if key in ("api_key", "api-key") else value
-        for key, value in provider_cfg.items()
+        for key, value in (provider_cfg or {}).items()
     }
 
 

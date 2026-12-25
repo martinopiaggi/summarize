@@ -14,7 +14,7 @@ A permanent rejection such as an invalid key or exhausted quota stops new reques
 
 **Timeouts are not retried automatically.** A lost response, HTTP 408 or 504 can mean the provider already processed and billed the request. With result caching enabled, Summarize records uncertain outcomes separately from successful answers. A normal rerun skips the matching request while that marker exists. Check the provider before choosing **Generate again** (`--regenerate`): this deliberately repeats analysis for the whole source, not just the gap.
 
-Refreshing, clearing the cache, expiry or eviction can remove this protection. To keep it across CLI processes, enable [disk checkpoints](../features/caching#between-cli-invocations) before the first run.
+For a lost JEV scoring response, use Refresh rather than Generate again to request new scores. Refreshing, clearing the cache, expiry or eviction can remove this protection. To keep it across CLI processes, enable [disk checkpoints](../features/caching#between-cli-invocations) before the first run.
 
 OpenAI video retries reuse the same upload. A failed Files upload isn't automatically repeated. If OpenAI explicitly rejects a previously cached ID as `file_not_found`, Summarize re-uploads just that segment once. See [OpenAI upload retention](../features/visual-mode#openai-upload-retention).
 

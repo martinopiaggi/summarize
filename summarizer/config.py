@@ -53,9 +53,20 @@ DEFAULT_CONFIG = {
     "cache_transcript": True,
     "cache_transcript_dir": None,
     "cache_transcript_persist": False,
+    "cache_scope": "local",
+    "cache_source_id": None,
+    "cache_media": True,
+    "cache_results": True,
+    "cache_results_persist": False,
+    "cache_ttl_seconds": 1800,
+    "cache_max_mb": 1024,
+    "openai_upload_ttl_seconds": 0,
+    "regenerate": False,
+    "refresh": False,
     "visual": False,
     "visual_compression": "off",
     "visual_max_size_mb": None,
+    "visual_max_temp_mb": 4096,
     "visual_max_duration_seconds": None,
     "visual_chunk_seconds": "auto",
     "visual_chunk_overlap_seconds": 0,
@@ -241,3 +252,17 @@ def validate_config(cfg: Dict) -> None:
             raise ConfigurationError(f"Missing required configuration: {key}")
 
     validate_limits(cfg)
+    for key in ("cache_media", "cache_results", "cache_results_persist", "regenerate", "refresh"):
+        if not isinstance(cfg.get(key, DEFAULT_CONFIG[key]), bool):
+            raise ConfigurationError(f"{key} must be true or false")
+    for key in ("cache_ttl_seconds", "cache_max_mb"):
+        value = cfg.get(key, DEFAULT_CONFIG[key])
+        if type(value) is not int or not 1 <= value <= 2_592_000:
+            raise ConfigurationError(f"{key} must be an integer between 1 and 2592000")
+    temp_mb = cfg.get("visual_max_temp_mb", DEFAULT_CONFIG["visual_max_temp_mb"])
+    if type(temp_mb) is not int or temp_mb <= 0:
+        raise ConfigurationError("visual_max_temp_mb must be a positive integer")
+    ttl = cfg.get("openai_upload_ttl_seconds", 0)
+    if type(ttl) is not int or (ttl != 0 and not 3600 <= ttl <= 2_592_000):
+        raise ConfigurationError("openai_upload_ttl_seconds must be 0 or 3600–2592000")
+    parse_speed(cfg.get("speed", 1.0))

@@ -100,7 +100,7 @@ def test_rejection_after_a_success_keeps_the_success():
         (400, {"error": {"type": "context_length_exceeded"}}, APIError),
         (403, {"error": {"code": 403, "metadata": {"flagged_input": "private"}}}, APIError),
         (429, {"error": {"code": "insufficient_quota"}}, ProviderRejected),
-        (504, {}, APIError),
+        (504, {}, chat.UncertainRequest),
         (200, {"error": {"code": 502, "message": "upstream"}}, APIError),
         (200, {"error": {"code": 401}}, ProviderRejected),
         (200, {"choices": []}, APIError),

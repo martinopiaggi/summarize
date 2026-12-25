@@ -1,13 +1,41 @@
 """Collision-safe files for finished summaries."""
 
 import hashlib
+import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Union
+
+# Last line of a saved summary. A comment, so Markdown viewers and the PDF export hide it.
+_META_RE = re.compile(r"\s*<!-- summarize: (\{[^\n]*\}) -->\s*\Z")
+_SAVED_META = {"style": str, "model": str, "mode": str, "incomplete": bool}
 
 
-def save_output(output_dir: Union[str, Path], source: str, content: Union[str, bytes], extension: str) -> Path:
+def saved_markdown(source, summary, meta):
+    created = meta.get("generated_at") or datetime.now()
+    source = re.sub(r"[\r\n]+", " ", source)
+    header = f"# Summary for: {source}\n\nGenerated on: {created:%Y-%m-%d %H:%M:%S}\n\n"
+    fields = {key: meta[key] for key, kind in _SAVED_META.items() if isinstance(meta.get(key), kind)}
+    if not fields:
+        return header + summary
+    comment = json.dumps(fields, ensure_ascii=False).replace("-", "\\u002d").replace(">", "\\u003e")
+    return f"{header}{summary}\n\n<!-- summarize: {comment} -->\n"
+
+
+def split_saved_meta(text: str) -> tuple:
+    """(text without its metadata comment, metadata)."""
+    match = _META_RE.search(text)
+    if not match:
+        return text, {}
+    try:
+        saved = json.loads(match[1])
+    except ValueError:
+        return text, {}
+    meta = {key: saved[key] for key, kind in _SAVED_META.items() if isinstance(saved.get(key), kind)}
+    return text[: match.start()], meta
+
+
+def save_output(output_dir: str | Path, source: str, content: str | bytes, extension: str) -> Path:
     """Write ``content`` to a new file named after ``source``; never overwrites one.
 
     ``extension`` includes the dot. The name ends in ``_<date>_<time>`` and carries

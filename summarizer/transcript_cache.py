@@ -4,7 +4,7 @@ Entries are keyed by the source identity plus every setting that affects the
 transcript. ``cache_source_id`` identifies uploads whose temporary path changes
 or disappears; other local files are identified by their content.
 
-Memory entries expire after ``cache_ttl_seconds``. When persistence is enabled,
+Memory and disk entries expire after ``cache_ttl_seconds``. When persistence is enabled,
 transcripts are also stored under the configured cache directory (by default
 ``{output_dir}/.cache/transcripts``) and survive restarts. ``cache_max_mb``
 bounds memory and that directory separately, dropping the oldest entries first.
@@ -152,11 +152,15 @@ def _memory_get(key: str) -> Optional[str]:
     return entry.transcript
 
 
-def _memory_put(config: dict, key: str, transcript: str) -> None:
+def _ttl(config: dict) -> float:
+    ttl = config.get("cache_ttl_seconds")
+    return float(DEFAULT_TTL_SECONDS if ttl is None else ttl)
+
+
+def _memory_put(config: dict, key: str, transcript: str, remaining=None) -> None:
     """Store an entry and evict by age, then size. The caller holds ``_lock``."""
     now = time.monotonic()
-    ttl = config.get("cache_ttl_seconds")
-    ttl = float(DEFAULT_TTL_SECONDS if ttl is None else ttl)
+    ttl = _ttl(config) if remaining is None else remaining
     _cache[key] = _Entry(transcript, sys.getsizeof(transcript), now + ttl)
     _cache.move_to_end(key)
     for old_key in [k for k, entry in _cache.items() if now >= entry.expires_at]:
@@ -167,17 +171,21 @@ def _memory_put(config: dict, key: str, transcript: str) -> None:
         total -= _cache.popitem(last=False)[1].size
 
 
-def _disk_get(config: dict, key: str) -> Optional[str]:
-    cache_dir = _resolve_cache_dir(config)
-    if cache_dir is None:
-        return None
+def _disk_get(config: dict, key: str):
     try:
-        return _disk_cache_path(cache_dir, key).read_text(encoding="utf-8")
+        cache_dir = _resolve_cache_dir(config)
+        if cache_dir is not None:
+            path = _disk_cache_path(cache_dir, key)
+            with path.open(encoding="utf-8") as file:
+                remaining = os.fstat(file.fileno()).st_mtime + _ttl(config) - time.time()
+                if remaining > 0:
+                    return file.read(), remaining
     except (OSError, UnicodeDecodeError):
-        return None
+        pass
+    return None, None
 
 
-def _disk_put(config: dict, key: str, transcript: str) -> bool:
+def _disk_put(config: dict, key: str, transcript: str, owner=None) -> bool:
     """Persist atomically. A disk error must not discard a finished transcript."""
     temporary = None
     try:
@@ -188,9 +196,12 @@ def _disk_put(config: dict, key: str, transcript: str) -> bool:
         with os.fdopen(descriptor, "w", encoding="utf-8") as file:
             file.write(transcript)
         path = _disk_cache_path(cache_dir, key)
-        os.replace(temporary, path)
+        with _lock:
+            if owner is not None and _inflight.get(key) is not owner:
+                return False
+            os.replace(temporary, path)
         temporary = None
-        _evict_disk(cache_dir, _max_bytes(config))
+        _evict_disk(cache_dir, _max_bytes(config), _ttl(config))
         return path.exists()
     except OSError as exc:
         logger.warning("Could not persist the transcript cache: %s", exc)
@@ -200,7 +211,7 @@ def _disk_put(config: dict, key: str, transcript: str) -> bool:
             Path(temporary).unlink(missing_ok=True)
 
 
-def _evict_disk(cache_dir: Path, limit: int) -> None:
+def _evict_disk(cache_dir: Path, limit: int, ttl: float) -> None:
     files = []
     for path in cache_dir.iterdir():
         if _CACHE_FILE.fullmatch(path.name):
@@ -210,11 +221,17 @@ def _evict_disk(cache_dir: Path, limit: int) -> None:
                 continue  # Another process evicted it.
             files.append((stat.st_mtime_ns, stat.st_size, path))
     total = sum(size for _, size, _ in files)
-    for _, size, path in sorted(files):
-        if total <= limit:
+    cutoff = (time.time() - ttl) * 1e9
+    for modified, size, path in sorted(files):
+        if total <= limit and modified > cutoff:
             break
-        path.unlink(missing_ok=True)
-        total -= size
+        with _lock:
+            try:
+                if path.stat().st_mtime_ns == modified:
+                    path.unlink(missing_ok=True)
+                    total -= size
+            except FileNotFoundError:
+                continue
 
 
 def get_cached_transcript(config: dict) -> Tuple[Optional[str], str, str]:
@@ -237,10 +254,10 @@ def get_cached_transcript(config: dict) -> Tuple[Optional[str], str, str]:
     if transcript is not None:
         return transcript, key, "memory"
 
-    transcript = _disk_get(config, key)
+    transcript, remaining = _disk_get(config, key)
     if transcript is not None:
         with _lock:
-            _memory_put(config, key, transcript)
+            _memory_put(config, key, transcript, remaining)
         return transcript, key, "disk"
 
     return None, key, "miss"
@@ -293,7 +310,7 @@ def get_or_produce_transcript(
         return future.result(), key, "shared"
 
     try:
-        transcript = None if refresh else _disk_get(config, key)
+        transcript, remaining = (None, None) if refresh else _disk_get(config, key)
         source = "disk"
         if transcript is None:
             transcript = produce()
@@ -306,9 +323,9 @@ def get_or_produce_transcript(
             # Clearing the cache drops the in-flight entry, so a late result is not stored.
             storable = storable and _inflight.get(key) is future
             if storable:
-                _memory_put(config, key, transcript)
+                _memory_put(config, key, transcript, remaining)
         if storable and source != "disk":
-            source = "stored to disk" if _disk_put(config, key, transcript) else "stored"
+            source = "stored to disk" if _disk_put(config, key, transcript, future) else "stored"
     except BaseException as exc:
         _release(key, future)
         # Interrupting one caller must not interrupt the others.

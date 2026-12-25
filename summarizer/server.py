@@ -13,7 +13,6 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Dict, List, Literal, Optional
-from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,6 +22,7 @@ from pydantic import BaseModel, Field
 from summarizer.config import MAX_CHUNK_SIZE, MAX_OUTPUT_TOKENS, MAX_PARALLEL_CALLS, MIN_CHUNK_SIZE
 from summarizer.config_file import load_config_file, merge_configs, find_config_file
 from summarizer.core import main
+from summarizer.jev import resolve_provider
 from summarizer.exceptions import ConfigurationError
 from summarizer.prompts import get_available_prompts, load_prompt_template
 from summarizer.api_utils import (
@@ -34,17 +34,13 @@ from summarizer.api_utils import (
     WHISPER_MODELS,
     DEFAULT_MAX_UPLOAD_MB,
     TEXT_EXTENSIONS,
+    has_no_video,
     redact_config_response,
 )
+from summarizer.output import split_saved_meta
 from summarizer.pdf import INSTALL_HINT, PdfExportError, parse_saved_summary, pdf_available, render_pdf
 from summarizer.runtime_env import normalize_config_section
 from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS
-
-# Extensions that never hold video. Containers such as .mp4, .webm and .ogg may, so they are left out.
-AUDIO_ONLY_EXTENSIONS = frozenset({
-    ".aac", ".aif", ".aiff", ".flac", ".m4a", ".mp3", ".oga", ".opus", ".wav", ".wma"
-})
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Pydantic models
@@ -190,15 +186,20 @@ class ConfigResponse(BaseModel):
 _SCOPE_KEY = secrets.token_bytes(32)
 
 
-def _cache_scope(request: Request) -> str:
-    """Separate callers that a gateway tells apart by their Authorization header.
-
-    The header is hashed with a key private to this process, so the scope reveals nothing about it.
-    """
+def _cache_scope(request: Request, response: Response) -> str:
     credentials = request.headers.get("authorization")
-    if not credentials:
-        return "http"
-    return "http:" + hmac.new(_SCOPE_KEY, credentials.encode(), hashlib.sha256).hexdigest()
+    if credentials:
+        identity = "authorization:" + credentials
+    else:
+        token = request.cookies.get("summarize_session")
+        if not token or not re.fullmatch(r"[a-f0-9]{64}", token):
+            token = secrets.token_hex(32)
+            response.set_cookie(
+                "summarize_session", token, httponly=True, samesite="strict",
+                secure=request.url.scheme == "https", path="/summarize",
+            )
+        identity = "session:" + token
+    return "http:" + hmac.new(_SCOPE_KEY, identity.encode(), hashlib.sha256).hexdigest()
 
 
 def _merge_request_config(req: SummaryOptions) -> dict:
@@ -210,7 +211,10 @@ def _merge_request_config(req: SummaryOptions) -> dict:
         },
         exclude_none=True,
     )
-    merged = merge_configs(load_config_file(), overrides)
+    file_config = load_config_file()
+    merged = merge_configs(file_config, overrides)
+    if merged.get("visual") and merged.get("use_jev_prefiltering"):
+        merged["_providers"] = file_config.get("providers", {})
 
     if not merged.get("base_url") or not merged.get("model"):
         prov = overrides.get("provider")
@@ -225,20 +229,6 @@ def _merge_request_config(req: SummaryOptions) -> dict:
         )
     load_prompt_template(merged["prompt_type"])
     return merged
-
-
-def _has_no_video(source: str, source_type: str) -> bool:
-    """Whether a source is known to be text or audio, which a video endpoint cannot use."""
-    if source_type == "TXT":
-        return True
-    if source_type == "Local File":
-        return Path(source).suffix.lower() in AUDIO_ONLY_EXTENSIONS | TEXT_EXTENSIONS
-    if source_type == "Video URL":
-        try:
-            return Path(urlsplit(source).path).suffix.lower() in AUDIO_ONLY_EXTENSIONS
-        except ValueError:  # malformed URL: the pipeline reports it
-            return False
-    return False
 
 
 def _run_summary(
@@ -269,8 +259,9 @@ def _run_summary(
             regenerate=req.regenerate,
             refresh=req.refresh,
         )
-        if config.get("visual") and _has_no_video(source, source_type):
+        if config.get("visual") and has_no_video(source, source_type):
             config["visual"] = False
+            config["jev_provider_config"] = resolve_provider(config, merged.get("_providers", {}))
         summary = main(config)
         metadata = {key: config.get(key) for key in ("model", "prompt_type")}
         return SummarizeResponse(
@@ -439,14 +430,15 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         )
 
     @application.post("/summarize", response_model=SummarizeResponse)
-    async def summarize(req: SummarizeRequest, request: Request) -> SummarizeResponse:
+    async def summarize(req: SummarizeRequest, request: Request, response: Response) -> SummarizeResponse:
         """Summarize a video from a URL or file path."""
-        return await run_in_threadpool(_summarize_source, req, _cache_scope(request))
+        return await run_in_threadpool(_summarize_source, req, _cache_scope(request, response))
 
     @application.post("/summarize/upload", response_model=SummarizeResponse)
     async def summarize_upload(
         req: Annotated[UploadRequest, Form(media_type="multipart/form-data")],
         request: Request,
+        response: Response,
     ) -> SummarizeResponse:
         """Summarize an uploaded video, audio or text file."""
         if (req.file.size or 0) > DEFAULT_MAX_UPLOAD_MB * 1024 * 1024:
@@ -454,7 +446,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
                 status_code=413,
                 detail=f"File exceeds maximum upload size of {DEFAULT_MAX_UPLOAD_MB} MB",
             )
-        return await run_in_threadpool(_summarize_upload, req, _cache_scope(request))
+        return await run_in_threadpool(_summarize_upload, req, _cache_scope(request, response))
 
     @application.post(
         "/pdf",
@@ -470,7 +462,8 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         """Lay out a summary as a printable PDF, in the layout set by the pdf: block of summarizer.yaml."""
         if not pdf_available():
             raise HTTPException(status_code=501, detail=INSTALL_HINT)
-        body, saved_source, generated_at = parse_saved_summary(req.markdown)
+        text, metadata = split_saved_meta(req.markdown)
+        body, saved_source, generated_at = parse_saved_summary(text)
         source = req.source or saved_source
         try:
             file_config = await asyncio.to_thread(load_config_file)
@@ -479,8 +472,8 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
                 body,
                 title=req.title,
                 source=source,
-                style=req.prompt_type,
-                model=req.model,
+                style=req.prompt_type or metadata.get("style"),
+                model=req.model or metadata.get("model"),
                 generated_at=generated_at,
                 settings=file_config.get("pdf"),
             )
@@ -493,7 +486,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         )
 
     @application.post("/summarize/batch", response_model=BatchResponse)
-    async def summarize_batch(req: BatchRequest, request: Request) -> BatchResponse:
+    async def summarize_batch(req: BatchRequest, request: Request, http_response: Response) -> BatchResponse:
         """Summarize multiple sources in one request.
 
         Each source is processed sequentially. Results are returned in the same
@@ -501,7 +494,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         the request starts.
         """
         overall_start = time.monotonic()
-        cache_scope = _cache_scope(request)
+        cache_scope = _cache_scope(request, http_response)
         merged, config_error = {}, None
         try:
             merged = await run_in_threadpool(_merge_request_config, req)

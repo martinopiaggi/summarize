@@ -234,6 +234,15 @@ def test_invalid_video_leaves_no_partial_output(tmp_path, runs):
     assert not list((tmp_path / "out").iterdir())
 
 
+@needs_ffmpeg
+def test_temporary_budget_aborts_split_and_removes_all_output(tmp_path, runs):
+    clip = make_clip(tmp_path / "limit.mp4", seconds=3)
+    profile = make_profile(max_duration_seconds=1)
+    with pytest.raises(VideoValidationError, match="visual-max-temp-mb"):
+        prepare(clip, profile, {"visual_max_temp_mb": 0.0001})
+    assert not list((tmp_path / "out").iterdir())
+
+
 def test_payload_check_follows_the_transport():
     size = 80 * 1024 * 1024
     config = {"visual_max_size_mb": 100}

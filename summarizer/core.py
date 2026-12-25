@@ -1,197 +1,126 @@
-"""Core functionality for video transcription and summarization."""
+"""One validated processing path for CLI, HTTP, Streamlit and Telegram jobs."""
 
 import asyncio
-import logging
-import os
+from contextlib import AsyncExitStack
 
-from .api import extract_and_clean_chunks, format_summary_with_timestamps, process_chunks
+import aiohttp
+
+from . import jev, reuse
+from .api import (
+    EMPTY_ANSWER_PROMPTS,
+    extract_and_clean_chunks,
+    format_summary_with_timestamps,
+    process_chunks,
+)
+from .chat import mark_incomplete
 from .config import DEFAULT_CONFIG, get_api_key, validate_config
-from .exceptions import APIError, SummarizerError, TranscriptError
-from .progress import ProgressSpinner, print_status
+from .exceptions import (
+    APIError,
+    ConfigurationError,
+    IncompleteSection,
+    SummarizerError,
+    TranscriptError,
+)
+from .openai_responses import uses_responses
+from .progress import print_status
 from .prompts import load_prompt_template
 from .transcription import get_transcript
 
-# Setup logging
-logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s"
-)
-logger = logging.getLogger(__name__)
+
+async def _visual(config):
+    from . import media_cache, visual, visual_api
+
+    profile = visual.get_visual_profile(config)
+    visual_api.validate_provider(config)
+    url = visual.resolve_visual_url(config, profile)
+    if url:
+
+        async def submit_url():
+            return await visual_api.process_video(config, url, profile)
+
+        try:
+            return await reuse.analysis(config, ("url", url, visual_api._visual_prompts(config)), submit_url)
+        except IncompleteSection as exc:
+            if not exc.text:
+                raise
+            config["incomplete"] = True
+            return mark_incomplete(exc.text, "video", str(exc))
+
+    with media_cache.segments(config, profile) as segments:
+        summaries = await visual_api.process_video_segments(config, segments, profile)
+    return format_summary_with_timestamps(summaries, config)
+
+
+async def _run(config, template):
+    async with AsyncExitStack() as stack:
+        stack.enter_context(reuse.job(config))
+        if uses_responses(config):
+            config["_openai_session"] = await stack.enter_async_context(
+                aiohttp.ClientSession(
+                    headers={"Authorization": f"Bearer {config['api_key']}"},
+                    timeout=aiohttp.ClientTimeout(total=600),
+                )
+            )
+        elif config["base_url"] != "litellm":
+            config["_http_session"] = await stack.enter_async_context(aiohttp.ClientSession())
+        if config.get("visual"):
+            return await _visual(config)
+
+        transcript = get_transcript(config)
+        if not transcript or not transcript.strip():
+            raise TranscriptError("No transcript content to process")
+        chunk_size = config.get("chunk_size", DEFAULT_CONFIG["chunk_size"])
+        chunks = extract_and_clean_chunks(transcript, chunk_size)
+        if not chunks:
+            raise TranscriptError("Failed to create content chunks")
+        print_status(
+            f"Number of chunks: {len(chunks)} (chunk size: {chunk_size})",
+            "INFO",
+            config.get("verbose", False),
+        )
+        summaries = await process_chunks(chunks, template, config)
+        return format_summary_with_timestamps(summaries, config)
 
 
 def main(config: dict) -> str:
-    """
-    Main processing function.
-
-    Args:
-        config: Configuration dictionary with all settings
-
-    Returns:
-        Final formatted summary string
-    """
     verbose = config.get("verbose", False)
-
+    config["incomplete"] = False
     try:
-        # Centralized validation for both CLI and API paths
         validate_config(config)
-
-        print_status("Starting summarization", "PROCESSING", verbose)
-        if verbose:
-            print_status(
-                f"Source: {config.get('source_url_or_path', 'unknown')}",
-                "INFO",
-                verbose,
-            )
-            print_status(
-                f"Prompt type: {config.get('prompt_type', 'unknown')}", "INFO", verbose
-            )
-            print_status(
-                f"Provider: {config.get('base_url', 'unknown')} / {config.get('model', 'unknown')}",
-                "INFO",
-                verbose,
-            )
-            proxy_state = "enabled" if config.get("use_proxy") else "disabled"
-            print_status(f"Proxy: {proxy_state}", "INFO", verbose)
-
-        # Get API key
-        with ProgressSpinner("Validating API configuration", verbose):
-            config["api_key"] = get_api_key(config)
-        print_status("API configuration validated", "SUCCESS", verbose)
-
-        # Use nest_asyncio if in notebook environment
+        template = load_prompt_template(config.get("prompt_type", DEFAULT_CONFIG["prompt_type"]))
+        if jev.enabled(config, template):
+            jev.validate_settings(config)
+            scorer = config.get("jev_provider_config")
+            if not jev.supports_systemone(scorer) or not scorer.get("model"):
+                raise ConfigurationError("JEV requires an OpenRouter or TypeSafe scoring provider")
+            get_api_key(scorer)
+        job = {**DEFAULT_CONFIG, **config, "api_key": get_api_key(config)}
+        if str(job.get("cache_scope", "")).startswith("http"):
+            job["cache_scope"] = reuse.digest(job["cache_scope"], job["api_key"])
+        print_status(f"Starting summarization with {job['model']}", "PROCESSING", verbose)
         try:
-            import nest_asyncio
+            asyncio.get_running_loop()
+        except RuntimeError:
+            summary = asyncio.run(_run(job, template))
+        else:
+            # Notebook callers already have an event loop; do not patch it globally.
+            from concurrent.futures import ThreadPoolExecutor
 
-            nest_asyncio.apply()
-        except ImportError:
-            pass
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-
-        try:
-            # Visual mode branch
-            if config.get("visual"):
-                from .visual import (
-                    get_visual_profile,
-                    resolve_visual_url,
-                    resolve_video_source,
-                    normalize_video,
-                    validate_video_limits,
-                    build_visual_segments,
-                    split_video_segments,
-                )
-                from .visual_api import process_video, process_video_segments
-
-                profile = get_visual_profile(config)
-
-                # URL mode: send original URL directly without downloading/splitting
-                visual_url = resolve_visual_url(config, profile)
-                if visual_url:
-                    summary = loop.run_until_complete(
-                        process_video(config, visual_url, profile)
-                    )
-                    if not summary:
-                        raise APIError("No valid summary generated")
-                    formatted = format_summary_with_timestamps([("", summary)], config)
-                    print_status("Summarization completed", "SUCCESS", verbose)
-                    return formatted
-
-                # Base64 mode: download, normalize, split, encode
-                original_path, should_delete = resolve_video_source(config)
-                normalized_path = original_path
-                segment_paths = []
-                try:
-                    normalized_path = normalize_video(original_path, profile, config)
-                    segments = build_visual_segments(normalized_path, profile, config)
-                    if len(segments) > 1 and not profile.get("supports_chunking"):
-                        validate_video_limits(normalized_path, profile, config)
-
-                    segment_paths = split_video_segments(
-                        normalized_path,
-                        segments,
-                        config,
-                    )
-                    for segment in segment_paths:
-                        validate_video_limits(segment["path"], profile, config)
-
-                    summaries = loop.run_until_complete(
-                        process_video_segments(config, segment_paths, profile)
-                    )
-                    if not summaries:
-                        raise APIError("No valid summaries generated")
-                    summary = format_summary_with_timestamps(summaries, config)
-                    print_status("Summarization completed", "SUCCESS", verbose)
-                    return summary
-                finally:
-                    for segment in segment_paths:
-                        segment_path = segment.get("path")
-                        if (
-                            segment.get("should_delete")
-                            and segment_path
-                            and os.path.exists(segment_path)
-                        ):
-                            try:
-                                os.remove(segment_path)
-                            except OSError:
-                                pass
-                    # Clean up the original downloaded file
-                    if should_delete and os.path.exists(original_path):
-                        try:
-                            os.remove(original_path)
-                        except OSError:
-                            pass
-                    # Clean up any normalized temp file we created
-                    if normalized_path != original_path and os.path.exists(normalized_path):
-                        try:
-                            os.remove(normalized_path)
-                        except OSError:
-                            pass
-
-            # Get transcript
-            transcript = get_transcript(config)
-            if not transcript or not transcript.strip():
-                raise TranscriptError("No transcript content to process")
-
-            chunk_size = config.get("chunk_size", DEFAULT_CONFIG["chunk_size"])
-            with ProgressSpinner("Preparing content chunks", verbose):
-                chunks = extract_and_clean_chunks(transcript, chunk_size)
-            if not chunks:
-                raise TranscriptError("Failed to create content chunks")
-
-            print_status(
-                f"Number of chunks: {len(chunks)} (chunk size: {chunk_size})",
-                "SUCCESS",
-                verbose,
-            )
-
-            # Load template
-            with ProgressSpinner("Loading prompt template", verbose):
-                template = load_prompt_template(
-                    config.get("prompt_type", DEFAULT_CONFIG["prompt_type"])
-                )
-            print_status("Template loaded", "SUCCESS", verbose)
-
-            summaries = loop.run_until_complete(
-                process_chunks(chunks, template, config)
-            )
-            if not summaries:
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                summary = worker.submit(asyncio.run, _run(job, template)).result()
+        if not summary or not summary.strip():
+            if job.get("prompt_type") not in EMPTY_ANSWER_PROMPTS:
                 raise APIError("No valid summaries generated")
-
-            if verbose:
-                print_status("Finalizing summary output", "PROCESSING", verbose)
-            final_summary = format_summary_with_timestamps(summaries, config)
+            summary = "No content matched the requested style."
+        config["incomplete"] = job["incomplete"]
+        if config["incomplete"]:
+            print_status("Partial summary: some sections did not complete", "WARNING", True)
+        else:
             print_status("Summarization completed", "SUCCESS", verbose)
-            return final_summary
-        finally:
-            pending = asyncio.all_tasks(loop)
-            for task in pending:
-                task.cancel()
-            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
-            loop.close()
-
-    except SummarizerError as e:
-        print_status(f"Processing failed: {str(e)}", "ERROR", verbose)
+        return summary
+    except SummarizerError as exc:
+        print_status(f"Processing failed: {exc}", "ERROR", verbose)
         raise
-    except Exception as e:
-        print_status(f"Processing failed: {str(e)}", "ERROR", verbose)
-        raise SummarizerError(f"Processing failed: {str(e)}")
+    except Exception as exc:
+        print_status(f"Processing failed: {exc}", "ERROR", verbose)
+        raise SummarizerError(f"Processing failed: {exc}") from exc

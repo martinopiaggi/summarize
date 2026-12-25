@@ -1,289 +1,158 @@
-"""Video-to-model API call for visual mode."""
+"""Video-to-model requests and ordered, recoverable segment summaries."""
 
-import asyncio
-import logging
-from typing import Any, Dict, List, Tuple
+import os
+import re
 
-import aiohttp
-
-from .api import parse_response_content
+from . import reuse
+from .chat import mark_incomplete, request_chat
 from .config import DEFAULT_CONFIG
-from .exceptions import APIError, ConfigurationError, VideoValidationError
+from .exceptions import APIError, ConfigurationError
 from .openai_video import summarize_openai_video, uses_openai_files
 from .progress import print_status
 from .prompts import load_prompt_template
-from .proxy import get_proxy_url, should_proxy_url
-
-logger = logging.getLogger(__name__)
 
 
-def _visual_prompts(config: Dict) -> Tuple[str, str]:
-    prompt_type = config.get("prompt_type", DEFAULT_CONFIG["prompt_type"])
-    output_language = config.get("output_language")
-
-    template = load_prompt_template(prompt_type)
-    visual_placeholder = (
-        "the attached video, including its audio, visible text, scenes, and actions"
+def _visual_prompts(config: dict) -> tuple[str, str]:
+    template = load_prompt_template(config.get("prompt_type", DEFAULT_CONFIG["prompt_type"]))
+    template = re.sub(
+        r"\b(?:video transcript|transcript|input text)\b", "video", template, flags=re.IGNORECASE
     )
-    try:
-        user_text = template.format(text=visual_placeholder)
-    except KeyError:
-        user_text = template
-
-    segment_start = config.get("visual_segment_start")
-    segment_end = config.get("visual_segment_end")
-    segment_index = config.get("visual_segment_index")
-    segment_total = config.get("visual_segment_total")
-    if segment_start and segment_end:
-        segment_context = (
-            f"This is video segment {segment_index}/{segment_total}, "
-            f"covering {segment_start} to {segment_end}. "
-            "Summarize only this segment, but preserve any visible text, actions, "
-            "scene changes, and spoken audio that matter for the overall video.\n\n"
+    template = re.sub(r"(?:Here is the (?:text|video|input)|Text|Excerpt):\s*\{text\}", "{text}", template)
+    prompt = template.format(
+        text=(
+            "Use the attached video. Describe what is visible, including actions, scene changes and "
+            "on-screen text. If there is no dialogue, rely on visual evidence. Do not invent speech, "
+            "quotes or references; omit unsupported categories."
         )
-        user_text = segment_context + user_text
-
-    system_content = (
-        "You are a helpful assistant specializing in video content analysis. "
-        "Always provide direct responses based on the attached video without asking for more content."
     )
-    if output_language and str(output_language).strip().lower() not in ("auto", "none", ""):
-        system_content += (
-            f" Always write your response in {output_language}, "
-            f"regardless of the language of the video."
+    start, end = config.get("visual_segment_start"), config.get("visual_segment_end")
+    if start and end:
+        prompt = (
+            f"This is video segment {config['visual_segment_index']}/{config['visual_segment_total']}, "
+            f"covering {start} to {end}. Summarize only this segment, preserving relevant visible text, "
+            f"actions, scene changes and any spoken audio.\n\n{prompt}"
         )
+    system = "You specialize in video analysis. Answer directly from the attached video."
+    language = config.get("output_language")
+    if language and str(language).strip().lower() not in ("auto", "none", ""):
+        system += f" Always write your response in {language}, regardless of the language of the video."
+    return system, prompt
 
-    return system_content, user_text
 
-
-def build_visual_messages(config: Dict, data_url: str) -> List[Dict[str, Any]]:
-    system_content, user_text = _visual_prompts(config)
+def build_visual_messages(config, data_url):
+    system, prompt = _visual_prompts(config)
     return [
-        {"role": "system", "content": system_content},
+        {"role": "system", "content": system},
         {
             "role": "user",
             "content": [
                 {"type": "video_url", "video_url": {"url": data_url}},
-                {"type": "text", "text": user_text},
+                {"type": "text", "text": prompt},
             ],
         },
     ]
 
 
-def _check_base64_payload_size(video_path: str, profile: Dict, config: Dict) -> None:
-    """Guard against oversized base64 payloads before encoding."""
-    import os
+def _check_base64_payload_size(video_path: str, profile: dict, config: dict) -> None:
+    from .visual import check_payload_size
 
-    max_size_mb = config.get("visual_max_size_mb") or profile.get("max_file_mb")
-    if max_size_mb is None:
-        return
-
-    file_size_bytes = os.path.getsize(video_path)
-    estimated_payload_mb = (file_size_bytes * 1.34) / (1024 * 1024)
-
-    if estimated_payload_mb > max_size_mb:
-        raise VideoValidationError(
-            f"Video segment payload is estimated at {estimated_payload_mb:.1f} MB "
-            f"(base64 of {file_size_bytes / (1024 * 1024):.1f} MB file), "
-            f"but {profile['name']} visual mode has a {max_size_mb} MB limit. "
-            "Try a lower visual-chunk-seconds value, enable visual-compression: auto, "
-            "or use a lower-resolution source."
-        )
+    check_payload_size(os.path.getsize(video_path), profile, config)
 
 
-def _is_url_or_data_url(value: str) -> bool:
-    """Return True if value looks like a http(s) or data URL."""
-    return value.startswith(("http://", "https://", "data:"))
-
-
-def build_visual_payload(
-    config: Dict,
-    video_path_or_url: str,
-    profile: Dict,
-) -> Dict[str, Any]:
-    """Build the OpenAI-compatible JSON payload for visual mode."""
+def build_visual_payload(config, video_path_or_url, profile):
     from .visual import encode_video_base64
 
-    model = config.get("model", "")
-    max_output_tokens = config.get("max_output_tokens", DEFAULT_CONFIG["max_output_tokens"])
-
-    if _is_url_or_data_url(video_path_or_url):
-        data_url = video_path_or_url
-    else:
-        _check_base64_payload_size(video_path_or_url, profile, config)
-        data_url = encode_video_base64(video_path_or_url)
-
-    messages = build_visual_messages(config, data_url)
-
-    payload: Dict[str, Any] = {
-        "model": model,
-        "messages": messages,
-        "max_tokens": max_output_tokens,
+    data_url = video_path_or_url
+    if not data_url.startswith(("http://", "https://", "data:")):
+        _check_base64_payload_size(data_url, profile, config)
+        data_url = encode_video_base64(data_url)
+    return {
+        "model": config.get("model", ""),
+        "messages": build_visual_messages(config, data_url),
+        "max_tokens": config.get("max_output_tokens", DEFAULT_CONFIG["max_output_tokens"]),
     }
 
-    return payload
+
+def validate_provider(config):
+    if not config.get("base_url") or not config.get("model"):
+        raise ConfigurationError("base_url and model are required for visual mode")
+    if "generativelanguage.googleapis.com" in config["base_url"].lower():
+        raise ConfigurationError(
+            "Direct Google Gemini's OpenAI-compatible endpoint does not support video_url content parts. "
+            "Choose a video provider or disable visual mode."
+        )
+    if config["base_url"] == "litellm":
+        raise ConfigurationError("Visual mode requires a video-capable HTTP provider, not LiteLLM")
 
 
-async def process_video(
-    config: Dict,
-    video_path: str,
-    profile: Dict,
-    max_retries: int = 3,
-) -> str:
-    """
-    Send a video to a video-capable model and return the summary.
-
-    Args:
-        config: Runtime configuration dictionary.
-        video_path: Path to the local video file.
-        profile: Provider profile dict from ``visual.py``.
-        max_retries: Number of retry attempts for transient failures.
-
-    Returns:
-        Summary text from the model.
-    """
+async def process_video(config: dict, video_path: str, profile: dict, max_retries: int = 3) -> str:
     if uses_openai_files(config):
         return await summarize_openai_video(
             config, video_path, *_visual_prompts(config), max_retries=max_retries
         )
-    return await _process_video_openai_url(config, video_path, profile, max_retries)
-
-
-async def process_video_segments(
-    config: Dict,
-    segments: List[Dict],
-    profile: Dict,
-    max_retries: int = 3,
-) -> List[Tuple[str, str]]:
-    """Process timestamped visual segments sequentially."""
-    verbose = config.get("verbose", False)
-    results: List[Tuple[str, str]] = []
-
-    for segment in segments:
-        segment_config = dict(config)
-        segment_config.update(
-            {
-                "visual_segment_start": segment.get("timestamp"),
-                "visual_segment_end": segment.get("end_timestamp"),
-                "visual_segment_index": segment.get("index"),
-                "visual_segment_total": segment.get("total"),
-            }
-        )
-        time_range = f"{segment.get('timestamp', '')}-{segment.get('end_timestamp', '')}"
-        print_status(
-            f"Processing visual segment {segment.get('index')}/{segment.get('total')} ({time_range})",
-            "PROCESSING",
-            verbose,
-        )
-        summary = await process_video(
-            segment_config,
-            segment["path"],
-            profile,
-            max_retries=max_retries,
-        )
-        if summary and summary.strip():
-            results.append((segment.get("timestamp", ""), summary.strip()))
-
-    return results
-
-
-def _segment_context(config: Dict) -> str:
-    """Build a short segment context string for error messages."""
-    index = config.get("visual_segment_index")
-    total = config.get("visual_segment_total")
-    start = config.get("visual_segment_start")
-    end = config.get("visual_segment_end")
-    if index is not None and total is not None:
-        return f" [segment {index}/{total} {start}-{end}]"
-    return ""
-
-
-async def _process_video_openai_url(
-    config: Dict,
-    video_path: str,
-    profile: Dict,
-    max_retries: int = 3,
-) -> str:
-    """OpenAI-compatible ``video_url`` path (NVIDIA, OpenRouter, etc.)."""
-    verbose = config.get("verbose", False)
-    base_url = config.get("base_url", "")
-    model = config.get("model", "")
-    api_key = config.get("api_key", "")
-    seg_ctx = _segment_context(config)
-
-    if not base_url or not model:
-        raise ConfigurationError("base_url and model are required for visual mode")
-    if not api_key:
-        raise ConfigurationError("API key is required for visual mode")
-    if "generativelanguage.googleapis.com" in base_url.lower():
-        raise ConfigurationError(
-            "Direct Google Gemini's OpenAI-compatible endpoint does not support "
-            "video_url content parts. Use an OpenAI-compatible video provider "
-            "such as OpenRouter for YouTube URL passthrough, or disable visual mode."
-        )
-
+    validate_provider(config)
     payload = build_visual_payload(config, video_path, profile)
+    print_status(f"Sending video to {config['model']}", "PROCESSING", config.get("verbose", False))
+    return await request_chat(config, payload, timeout=300, max_retries=max_retries)
 
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
 
-    url = f"{base_url}/chat/completions"
-    proxy = None
-    if should_proxy_url(url, bool(config.get("use_proxy", False))):
-        proxy = get_proxy_url(True, url)
+async def process_video_segments(config: dict, segments: list[dict], profile: dict, max_retries: int = 3):
+    from .exceptions import IncompleteSection, ProviderRejected
 
-    data_url = payload["messages"][1]["content"][0]["video_url"]["url"]
-    print_status(
-        f"Sending video to {model} ({len(data_url) / 1024 / 1024:.1f} MB payload){seg_ctx}",
-        "PROCESSING",
-        verbose,
-    )
+    results = []
+    first_error = None
+    stopped = False
+    successes = 0
+    for segment in segments:
+        start, end = segment["timestamp"], segment["end_timestamp"]
+        number = f"{segment['index']}/{segment['total']}"
+        if stopped:
+            results.append((start, f"[Incomplete: segment {number} not attempted]"))
+            continue
+        job = dict(
+            config,
+            visual_segment_start=start,
+            visual_segment_end=end,
+            visual_segment_index=segment["index"],
+            visual_segment_total=segment["total"],
+        )
+        print_status(
+            f"Processing visual segment {number} ({start}-{end})", "PROCESSING", config.get("verbose", False)
+        )
 
-    for attempt in range(max_retries):
+        async def submit(job=job, path=segment["path"]):
+            return await process_video(job, path, profile, max_retries=max_retries)
+
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    url,
-                    headers=headers,
-                    json=payload,
-                    proxy=proxy,
-                    timeout=aiohttp.ClientTimeout(total=300),
-                ) as response:
-                    if response.status != 200:
-                        error_text = await response.text()
-                        if attempt < max_retries - 1:
-                            logger.warning(
-                                f"Visual API request failed{seg_ctx} (attempt {attempt + 1}/{max_retries}): {error_text}"
-                            )
-                            await asyncio.sleep(2 ** attempt)
-                            continue
-                        raise APIError(
-                            f"Visual API request failed after {max_retries} attempts{seg_ctx}: {error_text}"
-                        )
-
-                    result = await response.json()
-                    content = parse_response_content(result, base_url)
-
-                    if "please provide" in content.lower() or "please share" in content.lower():
-                        return ""
-
-                    print_status(f"Visual summarization completed{seg_ctx}", "SUCCESS", verbose)
-                    return content
-
-        except asyncio.CancelledError:
-            return ""
-        except APIError:
-            raise
-        except Exception as e:
-            if attempt < max_retries - 1:
-                logger.warning(
-                    f"Visual request error{seg_ctx} (attempt {attempt + 1}/{max_retries}): {e}"
+            if config.get("_reuse_run"):
+                identity = (
+                    "segment",
+                    segment.get("version"),
+                    segment["index"],
+                    segment.get("source_start"),
+                    segment.get("source_end"),
+                    _visual_prompts(job),
                 )
-                await asyncio.sleep(2 ** attempt)
+                summary = await reuse.analysis(config, identity, submit)
             else:
-                logger.error(f"Visual request failed after {max_retries} attempts{seg_ctx}: {e}")
-                raise APIError(f"Visual API request failed{seg_ctx}: {e}")
-
-    return ""
+                summary = await submit()
+            if not summary or not summary.strip():
+                if config.get("prompt_type") == "Concise Tweets":
+                    continue
+                raise APIError("Empty video summary")
+            results.append((start, summary.strip()))
+            successes += 1
+        except (APIError, OSError) as exc:
+            first_error = first_error or exc
+            stopped = isinstance(exc, ProviderRejected)
+            partial = exc.text if isinstance(exc, IncompleteSection) else ""
+            reason = "truncated" if partial else "failed"
+            message = str(exc) if isinstance(exc, APIError) else "could not read video segment"
+            results.append((start, mark_incomplete(partial, f"segment {number}", message)))
+            successes += bool(partial)
+            print_status(f"Segment {number} {reason}: {exc}", "WARNING", config.get("verbose", False))
+    if first_error and not successes:
+        raise first_error
+    if first_error:
+        config["incomplete"] = True
+    return results

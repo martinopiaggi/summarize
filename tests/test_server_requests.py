@@ -129,8 +129,17 @@ def test_clients_cannot_choose_scope_or_identity(client, run, field):
 def test_yaml_cannot_choose_scope_or_identity(client, load_config, run):
     load_config.return_value = {**FILE_CONFIG, "defaults": {"cache-scope": "shared", "cache-source-id": "x"}}
     client.post("/summarize", json={"source": "a"})
-    assert configs(run)[0]["cache_scope"] == "http"
+    assert configs(run)[0]["cache_scope"].startswith("http:")
     assert configs(run)[0]["cache_source_id"] is None
+
+
+def test_anonymous_reuse_requires_the_same_session(client, run):
+    upload(client)
+    client.post("/summarize", json={"source": "a"})
+    client.cookies.clear()
+    upload(client)
+    first, same, other = [config["cache_scope"] for config in configs(run)]
+    assert first == same != other
 
 
 def test_callers_with_different_authorization_do_not_share_a_scope(client, run):
@@ -142,6 +151,27 @@ def test_callers_with_different_authorization_do_not_share_a_scope(client, run):
     assert alice == again
     assert len({alice, bob, anonymous}) == 3
     assert "alice-token" not in alice
+
+
+def test_real_text_upload_fallback_resolves_jev_once_and_reuses_analysis(client, load_config):
+    from unittest.mock import AsyncMock
+
+    load_config.return_value = {
+        "default_provider": "demo",
+        "defaults": {"visual": True, "use-jev-prefiltering": True},
+        "providers": {
+            "demo": {"base-url": "https://example.test", "model": "demo", "api-key": "test-key"},
+            "openrouter": {"base-url": "https://openrouter.ai/api/v1", "api-key": "test-scorer"},
+        },
+    }
+    with (
+        patch("summarizer.jev.score_units", AsyncMock(return_value={"keep_0": 0.9})) as score,
+        patch("summarizer.api.process_chunk", AsyncMock(return_value="ok")) as send,
+    ):
+        for filename in ("test.txt", "renamed.txt"):
+            result = client.post("/summarize/upload", files={"file": (filename, b"source")}).json()
+            assert result["success"] and "ok" in result["summary"]
+    assert score.call_count == send.call_count == 1
 
 
 def test_partial_results_are_marked(client, run):

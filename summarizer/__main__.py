@@ -21,11 +21,12 @@ from .api_utils import (
     TRANSCRIPTION_METHODS,
     WHISPER_MODELS,
     build_runtime_config,
+    has_no_video,
     format_output,
     get_file_extension,
 )
 from .exceptions import ConfigurationError, SummarizerError
-from .output import save_output
+from .output import save_output, split_saved_meta
 from .pdf import INSTALL_HINT, PdfExportError, check_settings, parse_saved_summary, pdf_available, render_pdf
 from .prompts import get_available_prompts, load_prompt_template
 from .sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS
@@ -325,6 +326,7 @@ def process_url(
     no_save: bool = False,
     pdf_settings: Optional[dict] = None,
     data_stdout: Optional[TextIO] = None,
+    batch_json: list[str] | None = None,
 ) -> bool:
     """Process a single URL; True only for a complete result in the requested format.
 
@@ -346,7 +348,10 @@ def process_url(
         # Format output
         metadata = {
             "prompt_type": config.get("prompt_type", ""),
+            "style": config.get("prompt_type", ""),
+            "mode": "visual" if config.get("visual") else "transcript",
             "model": config.get("model", ""),
+            "incomplete": not complete,
         }
         if output_format == "pdf":
             try:
@@ -365,6 +370,10 @@ def process_url(
                 formatted = format_output(summary, url, output_format, metadata)
         else:
             formatted = format_output(summary, url, output_format, metadata)
+
+        if batch_json is not None:
+            batch_json.append(formatted)
+            return complete
 
         if no_save:
             # UTF-8 bytes: a Windows pipe would otherwise reject characters outside its code page.
@@ -418,8 +427,12 @@ def print_saved_summaries(files: List[str], output: Optional[str] = None, settin
         source_path = Path(name)
         target = Path(output) if output else source_path.with_suffix(".pdf")
         try:
-            body, source, generated_at = parse_saved_summary(source_path.read_text(encoding="utf-8"))
-            target.write_bytes(render_pdf(body, source=source, generated_at=generated_at, settings=settings))
+            text, meta = split_saved_meta(source_path.read_text(encoding="utf-8"))
+            body, source, generated_at = parse_saved_summary(text)
+            target.write_bytes(render_pdf(
+                body, source=source, generated_at=generated_at, settings=settings,
+                style=meta.get("style"), model=meta.get("model"),
+            ))
         except (OSError, UnicodeDecodeError, PdfExportError) as exc:
             print_status(f"{name}: {exc}", "ERROR", True)
             failures += 1
@@ -502,18 +515,6 @@ def summarize_sources(args, data_stdout: TextIO) -> bool:
     if file_config and verbose:
         print_status(f"Loaded config from: {args.config or find_config_file()}", "INFO", verbose)
 
-    if args.clear_cache:
-        from .reuse import clear_cache
-
-        try:
-            clear_cache("local")
-        except (OSError, SummarizerError) as exc:
-            print_status(f"Could not clear the cache: {exc}", "ERROR", True)
-            sys.exit(1)
-        print_status("Cleared the local cache", "SUCCESS", verbose)
-        if not args.source:
-            return True
-
     # Build CLI args dict
     cli_args = {
         "provider": args.provider,
@@ -549,6 +550,18 @@ def summarize_sources(args, data_stdout: TextIO) -> bool:
     except ConfigurationError as exc:
         print_status(str(exc), "ERROR", True)
         sys.exit(1)
+
+    if args.clear_cache:
+        from .reuse import clear_cache
+
+        try:
+            clear_cache("local", merged)
+        except (OSError, SummarizerError) as exc:
+            print_status(f"Could not clear the cache: {exc}", "ERROR", True)
+            sys.exit(1)
+        print_status("Cleared the local cache", "SUCCESS", verbose)
+        if not args.source:
+            return True
 
     # Validate required fields
     if not merged.get("base_url") or not merged.get("model"):
@@ -639,22 +652,38 @@ def summarize_sources(args, data_stdout: TextIO) -> bool:
 
     # Process each URL
     success_count = 0
+    batch_json = [] if args.no_save and args.output_format == "json" and len(args.source) > 1 else None
     for i, source in enumerate(args.source, 1):
         if verbose:
             print_status(
                 f"[{i}/{len(args.source)}] Processing source", "PROCESSING", verbose
             )
+        source_config = base_config
+        if base_config.get("visual") and has_no_video(source, args.type):
+            from .jev import resolve_provider
+
+            source_config = dict(base_config, visual=False)
+            try:
+                source_config["jev_provider_config"] = resolve_provider(source_config, file_config.get("providers", {}))
+            except ConfigurationError as exc:
+                print_status(str(exc), "ERROR", True)
+                continue
         if process_url(
             source,
-            base_config,
+            source_config,
             output_dir,
             verbose,
             args.output_format,
             args.no_save,
             file_config.get("pdf"),
             data_stdout,
+            batch_json,
         ):
             success_count += 1
+
+    if batch_json is not None:
+        data_stdout.buffer.write(("[" + ",\n".join(batch_json) + "]\n").encode())
+        data_stdout.flush()
 
     # Final summary
     if success_count == len(args.source):

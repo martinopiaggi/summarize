@@ -217,7 +217,7 @@ def test_uploads_keep_one_identity_and_sessions_never_share_a_scope(page):
 
 def test_clear_saved_work_only_clears_this_session(page, monkeypatch):
     cleared = []
-    monkeypatch.setitem(sys.modules, "summarizer.reuse", SimpleNamespace(clear_cache=cleared.append))
+    monkeypatch.setitem(sys.modules, "summarizer.reuse", SimpleNamespace(clear_cache=lambda scope, settings: cleared.append(scope)))
     app = _run_url(page.open())
     app.button(key="clear_saved_work").click().run()
 

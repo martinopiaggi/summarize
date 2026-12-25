@@ -153,6 +153,8 @@ The OpenAI example above sets a 480 MiB limit and a 600-second ceiling per segme
 
 The duration limit is a ceiling, not an exact cut point. Cuts allow for frame boundaries at fractional frame rates. Summarize checks the actual duration and size of every prepared segment before sending the first one.
 
+Preflight checks the actual segments before inference. `visual-max-temp-mb` (default `4096`) limits the combined size of normalized video and completed split files in one job. Leave room for the original download and one in-progress encode as well. This is separate from the cache limit.
+
 For `base64`, the size limit includes encoding expansion: 80 MiB becomes about 107 MiB and won't fit a 100 MiB limit. OpenAI Files uses the MP4 byte count instead (512 MiB hard limit). If a segment is too large, enable automatic compression or lower `visual-chunk-seconds`.
 
 Enable automatic compression in `summarizer.yaml`:

@@ -10,9 +10,7 @@ Telegram failure never costs another model call: "Send again" delivers the rest.
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import re
 import secrets
 import shutil
@@ -25,9 +23,10 @@ from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 from ..exceptions import SummarizerError
+from ..output import save_output, saved_markdown
 from ..pdf import render_pdf
 from ..progress import clear_progress_callback, set_progress_callback
-from ..transcript_cache import cache_info, clear_cache, get_cached_transcript, put_cached_transcript
+from ..transcript_cache import get_cached_transcript, put_cached_transcript
 from .api import TelegramAPI, TelegramError
 from .formatting import Footer, build_footer, prepare_markdown
 from .options import BotOptions, ensure_private_dir
@@ -46,9 +45,6 @@ from .ui import format_duration, result_keyboard, short_model, undelivered_keybo
 logger = logging.getLogger(__name__)
 
 MAX_QUEUED_PER_USER = 5
-# The transcript cache lives in process memory; a long-running bot drops it
-# past this size (persisted transcripts stay on disk).
-TRANSCRIPT_CACHE_MAX_CHARS = 50_000_000
 RESULT_TRANSCRIPTS_MAX_CHARS = 50_000_000
 SHUTDOWN_REQUEST_TIMEOUT = 5.0
 
@@ -108,7 +104,7 @@ class Result:
     footer: Optional[Footer] = None
     undelivered: bool = False
     sending: Any = field(default_factory=threading.Lock, repr=False)
-    created: float = field(default_factory=time.time)
+    created: float = field(default_factory=lambda: time.time())
 
 
 class ResultStore:
@@ -294,23 +290,13 @@ def summary_file(result: Result) -> tuple:
     The metadata goes in a comment at the end: readers of saved summaries
     expect the text right after the two header lines.
     """
-    created = datetime.fromtimestamp(result.created)
-    metadata = {
-        "source": result.job.source.label,
-        "source_type": result.job.source.type_of_source,
+    text = saved_markdown(result.job.source.label, result.summary, {
         "mode": "visual" if result.config.get("visual") else "transcript",
         "style": result.prompt_type,
         "model": result.config.get("model", ""),
-        "generated_at": created.isoformat(timespec="seconds"),
+        "generated_at": datetime.fromtimestamp(result.created),
         "incomplete": result.incomplete,
-    }
-    # "--" cannot appear inside an HTML comment.
-    comment = json.dumps(metadata, ensure_ascii=False).replace("--", "-\\u002d")
-    source = " ".join(result.job.source.label.split())
-    text = (
-        f"# Summary for: {source}\n\nGenerated on: {created:%Y-%m-%d %H:%M:%S}\n\n"
-        f"{result.summary}\n\n<!-- summarize: {comment} -->\n"
-    )
+    })
     return f"{_file_stem(result)}.md", text.encode("utf-8")
 
 
@@ -434,7 +420,14 @@ class JobRunner:
                 [job.describe(), f"{config.get('prompt_type')} · {short_model(config.get('model'))}"
                  + (" · visual" if config.get("visual") else "")]
             )
-            if job.source.kind != "url":
+            if job.source.kind == "file" and config.get("visual"):
+                # The media cache owns the downloaded file, not the per-job directory.
+                def download_video():
+                    self._materialize(job, config, reporter)
+                    return location
+
+                config["_download_video"] = download_video
+            elif job.source.kind != "url":
                 self._materialize(job, config, reporter)
 
             set_progress_callback(reporter.progress)
@@ -478,8 +471,6 @@ class JobRunner:
         finally:
             reporter.stop()
             shutil.rmtree(self.job_dir(job.id), ignore_errors=True)
-            if cache_info()["total_chars"] > TRANSCRIPT_CACHE_MAX_CHARS:
-                clear_cache()
 
     def job_dir(self, job_id: str) -> Path:
         """Holds the job's input file, under a path no other job uses."""
@@ -639,9 +630,8 @@ class JobRunner:
     def _save_to_disk(result: Result, output_dir: str) -> None:
         """Same file layout as the CLI and the Streamlit history."""
         try:
-            os.makedirs(output_dir, exist_ok=True)
-            name, data = summary_file(result)
-            Path(output_dir, name).write_bytes(data)
+            _, data = summary_file(result)
+            save_output(output_dir, result.job.source.label, data, ".md")
         except OSError as exc:
             logger.warning("Could not save summary to %s: %s", output_dir, exc)
 

@@ -377,7 +377,9 @@ def test_cli_keeps_the_summary_as_markdown_when_layout_fails(tmp_path, monkeypat
         _run_cli(monkeypatch, *_summarize_args(tmp_path, "-f", "pdf"))
     assert exit_info.value.code == 1  # the requested PDF does not exist
     [saved] = tmp_path.glob("abc_*.md")
-    assert saved.read_text(encoding="utf-8").endswith("Body")
+    from summarizer.output import split_saved_meta
+    text, meta = split_saved_meta(saved.read_text(encoding="utf-8"))
+    assert text.endswith("Body") and meta["mode"] == "transcript"
 
 
 def test_cli_checks_the_pdf_settings_before_summarizing(tmp_path, monkeypatch, capsys):

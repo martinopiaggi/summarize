@@ -11,7 +11,7 @@ from fractions import Fraction
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from .config import parse_speed
+from .config import DEFAULT_CONFIG, parse_speed
 from .downloaders import DownloadManager
 from .exceptions import (
     AudioProcessingError,
@@ -51,6 +51,13 @@ def get_visual_profile(config: Dict) -> Dict:
         profile["visual_input_mode"] = "upload"
         profile["formats"] = {"mp4"}
         profile["supported_mime_types"] = {"video/mp4"}
+    if profile["visual_input_mode"] not in ("base64", "upload", "url"):
+        raise VideoValidationError("visual_input_mode must be base64, upload, or url")
+    for field in ("max_file_mb", "max_duration_seconds"):
+        value = profile[field]
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise VideoValidationError(f"{field} must be a positive number")
+    _get_visual_overlap_seconds(config, _get_visual_chunk_seconds(profile, config))
     return profile
 
 
@@ -369,7 +376,7 @@ def _get_visual_chunk_seconds(profile: Dict, config: Dict) -> float:
             "visual_chunk_seconds must be a positive number or 'auto'"
         )
 
-    if chunk_seconds <= 0:
+    if not math.isfinite(chunk_seconds) or chunk_seconds <= 0:
         raise VideoValidationError("visual_chunk_seconds must be greater than 0")
 
     provider_limit = profile.get("max_duration_seconds")
@@ -385,7 +392,7 @@ def _get_visual_overlap_seconds(config: Dict, chunk_seconds: float) -> float:
     except (TypeError, ValueError):
         raise VideoValidationError("visual_chunk_overlap_seconds must be a number")
 
-    if overlap_seconds < 0:
+    if not math.isfinite(overlap_seconds) or overlap_seconds < 0:
         raise VideoValidationError("visual_chunk_overlap_seconds cannot be negative")
     if overlap_seconds >= chunk_seconds:
         raise VideoValidationError(
@@ -442,6 +449,8 @@ def _plan_segments(
     speed = parse_speed(config.get("speed", 1.0))
     segments = []
     while start < stop:
+        if len(segments) >= 10000:
+            raise VideoValidationError("Too many video segments. Increase chunk size or reduce overlap.")
         end = stop
         if stop - start > chunk_seconds:
             # Avoid a sliver that costs a request and may hold no video frame.
@@ -594,7 +603,7 @@ def _encode_segment(
     ])
     return _run_ffmpeg(
         cmd,
-        os.path.join(tempfile.gettempdir(), f"visual_segment_{uuid.uuid4().hex}.mp4"),
+        os.path.join(config.get("_visual_work_dir") or tempfile.gettempdir(), f"visual_segment_{uuid.uuid4().hex}.mp4"),
         label=f"Creating visual segment {position} ({time_range})",
         done=f"Visual segment {position} ({time_range}) ready",
         failure="Failed to split video segment",
@@ -638,6 +647,8 @@ def split_video_segments(
     margin = 0.0
     results = []
     created = []
+    used_mb = config.get("_normalized_mb", 0)
+    max_mb = config.get("visual_max_temp_mb", DEFAULT_CONFIG["visual_max_temp_mb"])
     try:
         while queue:
             segment, compress = queue.pop(0)
@@ -676,6 +687,10 @@ def split_video_segments(
                     _remove_file(created.pop())
                     continue
 
+            if profile:
+                used_mb += info.get("size_mb") or 0
+                if used_mb > max_mb:
+                    raise VideoValidationError(f"Prepared video exceeds visual-max-temp-mb ({max_mb} MB)")
             results.append({**segment, "path": path, "should_delete": True})
     except BaseException:
         for path in created:
@@ -783,7 +798,7 @@ def normalize_video(video_path: str, profile: Dict, config: Dict) -> str:
 
     return _run_ffmpeg(
         cmd,
-        os.path.join(tempfile.gettempdir(), f"visual_normalized_{uuid.uuid4().hex}.mp4"),
+        os.path.join(config.get("_visual_work_dir") or tempfile.gettempdir(), f"visual_normalized_{uuid.uuid4().hex}.mp4"),
         label=label,
         done=done,
         failure=f"Failed to {action}",

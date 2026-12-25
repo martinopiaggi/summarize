@@ -1,6 +1,7 @@
 """API interaction functionality for LLM summarization."""
 import re
 import asyncio
+from contextlib import nullcontext
 import aiohttp
 import logging
 from typing import Dict, List, Tuple, Any
@@ -20,6 +21,7 @@ from .exceptions import (
     IncompleteSection,
     ProviderRejected,
     SummarizerError,
+    UncertainRequest,
 )
 from .openai_responses import request_summary, uses_responses
 from .progress import ProgressBar, SimpleProgress, print_status
@@ -199,7 +201,9 @@ async def _process_chunk_litellm(
             transient = isinstance(exc, RateLimitError) or (
                 status in RETRYABLE_STATUSES and status != 500
             )
-            if isinstance(exc, Timeout) or not transient:
+            if isinstance(exc, Timeout) or status in (408, 500, 504):
+                raise UncertainRequest(message) from None
+            if not transient:
                 raise APIError(message) from None
             if attempt == max_retries:
                 raise APIError(f"{message} after {max_retries} attempts") from None
@@ -211,7 +215,7 @@ async def _process_chunk_litellm(
     if not response.choices:
         raise APIError("LiteLLM returned an invalid response")
     choice = response.choices[0]
-    return finish_answer(choice.message.content or "", getattr(choice, "finish_reason", None))
+    return finish_answer(choice.message.content, getattr(choice, "finish_reason", None))
 
 
 async def process_chunk(
@@ -252,10 +256,11 @@ async def process_chunk(
     if uses_responses(config):
         url = config["base_url"]
         proxy = get_proxy_url(should_proxy_url(url, config.get("use_proxy", False)), url)
-        async with aiohttp.ClientSession(
+        shared = config.get("_openai_session")
+        async with (nullcontext(shared) if shared is not None else aiohttp.ClientSession(
             headers={"Authorization": f"Bearer {config['api_key']}"},
             timeout=aiohttp.ClientTimeout(total=600),
-        ) as session:
+        )) as session:
             return await request_summary(
                 session,
                 config,
@@ -271,7 +276,7 @@ async def process_chunk(
         "max_tokens": config["max_output_tokens"]
     }
 
-    return await request_chat(config, data, timeout=60, max_retries=max_retries)
+    return await request_chat(config, data, timeout=300, max_retries=max_retries)
 
 
 async def process_chunks(
@@ -330,10 +335,7 @@ async def process_chunks(
                     return await produce()
                 from .reuse import analysis
 
-                identity = {
-                    "text": chunk_text,
-                    "messages": _build_messages(chunk_text, template, config),
-                }
+                identity = ("text", _build_messages(chunk_text, template, config))
                 return await analysis(config, identity, produce)
             except ProviderRejected as exc:
                 rejection = exc
@@ -384,6 +386,8 @@ async def process_chunks(
     )
     if errors and not has_text:
         raise rejection or errors[0]
+    if errors:
+        config["incomplete"] = True
     return results
 
 

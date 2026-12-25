@@ -8,7 +8,8 @@ import requests
 import yaml
 from urllib3.exceptions import NewConnectionError, MaxRetryError
 
-from summarizer import transcript_cache
+from summarizer import core, reuse, transcript_cache, visual_api
+from test_visual_media import make_clip, needs_ffmpeg
 from summarizer.exceptions import SummarizerError
 from summarizer.pdf import parse_saved_summary
 from summarizer.telegram_bot import api as telegram_api
@@ -23,10 +24,15 @@ from test_telegram_bot import (  # noqa: F401 (fixtures)
     FakeCore,
     _clear_transcript_cache,
     callback,
-    config_path,
+    config_path as bot_config_path,
     make_bot,
     message,
 )
+
+@pytest.fixture
+def config_path(bot_config_path):  # noqa: F811 - pytest injects the imported fixture
+    return bot_config_path
+
 
 VIDEO = "https://youtu.be/dQw4w9WgXcQ"
 TIMEOUT = TelegramError("Network error during sendRichMessage", ambiguous=True)
@@ -271,6 +277,32 @@ def test_transcript_belongs_to_the_result_not_to_the_url(tmp_path, config_path):
     assert name.endswith("_transcript.txt") and b"hello transcript" in data
 
 
+@needs_ffmpeg
+def test_visual_restyle_uses_the_original_download_and_never_stores_the_callback(
+    tmp_path, config_path, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setenv("GROQ_API_KEY", "fake-only")
+    send = AsyncMock(return_value="summary")
+    monkeypatch.setattr(visual_api, "request_chat", send)
+    bot, api = make_bot(tmp_path, config_path, core=core.main)
+    bot.store.update(OWNER, visual=True)
+    clip = tmp_path / "input.mp4"
+    make_clip(clip, seconds=2)
+    api.files["file"] = clip.read_bytes()
+    try:
+        run(bot, text=None, video={"file_id": "file", "file_unique_id": "original", "file_size": clip.stat().st_size})
+        result = last_result(bot)
+        assert not {"_download_video", "api_key"}.intersection(result.config)
+        restyle(bot, result, "Research")
+        assert last_result(bot).prompt_type == "Research"
+        assert len(api.sent("download")) == 1 and send.call_count == 2
+        assert list((tmp_path / "work").iterdir()) == []
+    finally:
+        reuse.clear_cache(f"telegram:{OWNER}", {"output_dir": str(tmp_path)})
+
+
 def test_jobs_are_scoped_by_chat_with_a_stable_source_identity(tmp_path, config_path):
     core = FakeCore()
     bot, api = make_bot(tmp_path, config_path, core=core)
@@ -338,7 +370,7 @@ def test_history_files_never_collide_and_keep_the_full_metadata(tmp_path, config
         text, _, comment = body.rstrip().rpartition("\n\n<!-- summarize: ")
         meta = json.loads(comment.removesuffix(" -->"))
         assert text == FakeCore().summary and "--" not in comment.removesuffix(" -->")
-        assert meta["source"] == source and when.isoformat() == meta["generated_at"]
+        assert source in links and when.timestamp() == 1_700_000_000.0
         assert (meta["mode"], meta["style"], meta["model"]) == (
             "transcript", "Questions and answers", "openai/gpt-oss-120b",
         )
@@ -438,8 +470,8 @@ def test_finished_failed_and_cancelled_jobs_leave_no_journal_entry(tmp_path, con
     def broken(config):
         raise SummarizerError("no")
 
-    for core in (FakeCore(), broken):
-        bot, _ = make_bot(tmp_path, config_path, core=core)
+    for pipeline in (FakeCore(), broken):
+        bot, _ = make_bot(tmp_path, config_path, core=pipeline)
         bot.handle_update({"update_id": 1, "message": message(VIDEO)})
         assert len(bot.journal.load()) == 1
         bot.queue.run_pending()

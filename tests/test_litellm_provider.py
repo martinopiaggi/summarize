@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from summarizer.exceptions import APIError
+
 # Stub litellm before importing
 _fake_litellm = types.ModuleType("litellm")
 _fake_exceptions = types.ModuleType("litellm.exceptions")
@@ -258,14 +260,14 @@ class TestLiteLLMErrors:
         result = asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
         assert result == ""
 
-    def test_null_content_returns_empty(self):
+    def test_null_content_is_not_an_intentional_empty_answer(self):
         from summarizer.api import process_chunk
 
         resp = _make_response(None)
         resp.choices[0].message.content = None
         _fake_litellm.acompletion.return_value = resp
-        result = asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
-        assert result == ""
+        with pytest.raises(APIError, match="no text content"):
+            asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
 
     def test_please_provide_filtered(self):
         from summarizer.api import process_chunk
@@ -273,8 +275,8 @@ class TestLiteLLMErrors:
         _fake_litellm.acompletion.return_value = _make_response(
             "Please provide the transcript so I can summarize it."
         )
-        result = asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
-        assert result == ""
+        with pytest.raises(APIError, match="missing input"):
+            asyncio.run(process_chunk("Hello", TEMPLATE, LITELLM_CONFIG))
 
 
 class TestLiteLLMConfig:

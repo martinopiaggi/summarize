@@ -277,7 +277,7 @@ It returns `501` when the server lacks the `pdf` extra, with the install command
 
 The API does not implement its own authentication layer. It is designed to run locally or behind a reverse proxy that handles authentication. If you expose it beyond localhost, place it behind a gateway (e.g., Nginx, Traefik, or a cloud API gateway) with token-based or mTLS auth.
 
-[Cache reuse](../features/caching) is separated by the forwarded `Authorization` header and effective provider key. This is not authentication. Callers without a header who share the server’s provider key share a cache. For separate users, have your gateway authenticate requests and forward distinct credentials. The server chooses cache scopes; clients cannot set them or change upload retention.
+[Cache reuse](../features/caching) is separated by the forwarded `Authorization` header and effective provider key. This is not authentication. Without an authorization header, reuse requires the same `summarize_session` cookie. Clients that discard cookies get a fresh scope per request. For separate users, have your gateway authenticate requests and forward distinct credentials. The server chooses cache scopes; clients cannot set them or change upload retention.
 
 Provider API keys are read from:
 

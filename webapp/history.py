@@ -1,18 +1,12 @@
 """Sidebar history: in-memory list + on-disk archive of summaries."""
 
-import json
-import re
 from datetime import datetime
 from pathlib import Path
 
+from summarizer.output import save_output, saved_markdown, split_saved_meta
 from summarizer.pdf import parse_saved_summary
 
 HISTORY_LIMIT = 10
-
-# Last line of a saved summary. A comment, so Markdown viewers and the PDF export hide it.
-_META_RE = re.compile(r"\s*<!-- summarize: (\{[^\n]*\}) -->\s*\Z")
-_SAVED_META = {"style": str, "model": str, "mode": str, "incomplete": bool}
-
 
 def _extract_label(text: str, source: str) -> str:
     """Extract a short display label from summary content, falling back to source domain."""
@@ -65,19 +59,6 @@ def history_item(source: str, summary: str, meta: dict, fallback_label: str, tra
     }
 
 
-def _split_saved_meta(text: str) -> tuple:
-    """(text without its metadata comment, metadata)."""
-    match = _META_RE.search(text)
-    if not match:
-        return text, {}
-    try:
-        saved = json.loads(match[1])
-    except ValueError:
-        return text, {}
-    meta = {key: saved[key] for key, kind in _SAVED_META.items() if isinstance(saved.get(key), kind)}
-    return text[:match.start()], meta
-
-
 def load_history_from_disk(output_dir: str) -> list:
     """Load summary history from the output directory."""
     output_path = Path(output_dir)
@@ -93,7 +74,7 @@ def load_history_from_disk(output_dir: str) -> list:
     history = []
     for f in md_files[:HISTORY_LIMIT]:
         try:
-            text, meta = _split_saved_meta(f.read_text(encoding="utf-8"))
+            text, meta = split_saved_meta(f.read_text(encoding="utf-8"))
             modified = datetime.fromtimestamp(f.stat().st_mtime)
         except (OSError, UnicodeError):
             continue
@@ -106,19 +87,4 @@ def load_history_from_disk(output_dir: str) -> list:
 
 def save_summary_to_disk(source: str, summary: str, output_dir: str, meta: dict):
     """Save summary to the output directory (CLI format plus a metadata comment)."""
-    output_path = Path(output_dir)
-    output_path.mkdir(parents=True, exist_ok=True)
-
-    ts = meta["generated_at"]
-    clean_source = source.split("?")[0].split("/")[-1]
-    if not clean_source:
-        clean_source = "summary"
-    filename = f"{clean_source}_{ts.strftime('%Y%m%d_%H%M%S')}.md"
-
-    header = f"# Summary for: {source}\n\nGenerated on: {ts.strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-    saved = json.dumps({key: meta[key] for key in _SAVED_META if meta.get(key)}, ensure_ascii=False)
-    # "--" and ">" could end the comment early.
-    saved = saved.replace("--", "-\\u002d").replace(">", "\\u003e")
-    (output_path / filename).write_text(
-        f"{header}{summary}\n\n<!-- summarize: {saved} -->\n", encoding="utf-8"
-    )
+    save_output(output_dir, source, saved_markdown(source, summary, meta), ".md")

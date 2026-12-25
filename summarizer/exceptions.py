@@ -51,6 +51,10 @@ class VideoValidationError(VisualModeError):
     pass
 
 
+class UncertainRequest(APIError):
+    """The provider may have processed this generation; require explicit replay."""
+
+
 class ProviderRejected(APIError):
     """Raised for permanent provider-wide failures, where any other section would fail too."""
     pass

@@ -61,6 +61,13 @@ def test_no_save_stdout_is_exactly_the_json(tmp_path, verbose):
     assert list(tmp_path.iterdir()) == []
 
 
+def test_no_save_json_batch_is_one_valid_document_even_on_partial_failure(tmp_path):
+    result = run(tmp_path, *BASE, "--source", "ok", "bad", "partial", "--no-save", "-f", "json")
+    assert result.returncode == 1
+    summaries = json.loads(result.stdout)
+    assert [(item["source"], item["incomplete"]) for item in summaries] == [("ok", False), ("partial", True)]
+
+
 def test_no_save_pdf_stdout_is_exactly_the_pdf(tmp_path):
     result = run(tmp_path, *BASE, "--source", "https://x.test/ok", "--no-save", "-f", "pdf")
     assert (result.returncode, result.stdout) == (0, b"%PDF-\xff\r\n")
@@ -164,16 +171,16 @@ def test_options_override_yaml_and_reach_the_runtime_config(tmp_path, monkeypatc
 def test_clear_cache_runs_alone_or_before_the_sources(tmp_path, monkeypatch):
     calls = []
     reuse = types.ModuleType("summarizer.reuse")
-    reuse.clear_cache = calls.append
+    reuse.clear_cache = lambda scope, settings: calls.append((scope, settings["output_dir"]))
     monkeypatch.setitem(sys.modules, "summarizer.reuse", reuse)
     monkeypatch.chdir(tmp_path)
 
-    run_in_process(monkeypatch, "--clear-cache")
-    assert calls == ["local"]
+    run_in_process(monkeypatch, "--clear-cache", "--output-dir", "saved")
+    assert calls == [("local", "saved")]
 
     with patch.object(cli_module, "process_url", side_effect=lambda *a: calls.append(a[0]) or True):
         run_in_process(monkeypatch, *BASE, "--clear-cache", "--source", "ok", "--no-save")
-    assert calls == ["local", "local", "ok"]
+    assert calls == [("local", "saved"), ("local", "summaries"), "ok"]
 
 
 def test_prompt_choices_come_from_the_registry(monkeypatch):

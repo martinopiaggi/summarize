@@ -4,7 +4,7 @@ import re
 import aiohttp
 
 from .config import DEFAULT_CONFIG
-from .exceptions import APIError
+from .exceptions import APIError, IncompleteSection, ProviderRejected, UncertainRequest
 
 BASE_URL = "https://api.openai.com/v1"
 ASTRA_MODEL = "gpt-6.3-astra"
@@ -37,32 +37,45 @@ async def read_json(response: aiohttp.ClientResponse) -> dict:
         error = data.get("error") if isinstance(data, dict) else None
         error = error if isinstance(error, dict) else {}
         code = _code(error.get("code") or error.get("type"))
-        raise OpenAIError(
-            f"OpenAI {response.url.path} HTTP {response.status}: {code}",
-            retryable=response.status in (408, 429, 500, 502, 503, 504)
-            and code != "insufficient_quota",
-        )
+        message = f"OpenAI {response.url.path} HTTP {response.status}: {code}"
+        if response.status in (408, 504):
+            raise UncertainRequest(message)
+        if response.status in (401, 402, 403) or (
+            response.status == 404 and code != "file_not_found"
+        ) or code in ("insufficient_quota", "model_not_found"):
+            raise ProviderRejected(message)
+        raise OpenAIError(message, retryable=response.status in (429, 500, 502, 503))
     if not isinstance(data, dict):
         raise OpenAIError("OpenAI returned an invalid response")
     return data
 
 
 def _summary(result: dict) -> str:
+    from .chat import finish_answer
+
     status = _code(result.get("status"))
+    try:
+        parts = [
+            part["text"]
+            for item in result.get("output", [])
+            if item.get("type") == "message"
+            for part in item.get("content", [])
+            if part.get("type") == "output_text"
+        ]
+        text = "\n".join(parts).strip()
+    except (AttributeError, TypeError, KeyError):
+        raise OpenAIError("OpenAI returned an invalid response") from None
     if status != "completed":
-        details = result.get("incomplete_details") or result.get("error") or {}
+        details = result.get("incomplete_details") or result.get("error")
+        details = details if isinstance(details, dict) else {}
         reason = _code(details.get("reason") or details.get("code"))
-        raise OpenAIError(f"OpenAI response {status}: {reason}")
-    text = "\n".join(
-        part["text"]
-        for item in result.get("output", [])
-        if item.get("type") == "message"
-        for part in item.get("content", [])
-        if part.get("type") == "output_text"
-    ).strip()
-    if not text:
+        message = f"OpenAI response {status}: {reason}"
+        if status == "incomplete":
+            raise IncompleteSection(text, message)
+        raise OpenAIError(message)
+    if not parts:
         raise OpenAIError("OpenAI returned no summary text")
-    return text
+    return finish_answer(text, "stop")
 
 
 async def request_summary(
@@ -95,14 +108,12 @@ async def request_summary(
             if not exc.retryable or attempt == max_retries:
                 raise
         except asyncio.TimeoutError:
-            raise OpenAIError("OpenAI Responses request timed out") from None
+            raise UncertainRequest("OpenAI Responses request timed out") from None
         except aiohttp.ClientError as exc:
             # After a connection was established, replaying the POST may double bill.
-            if (
-                not isinstance(exc, aiohttp.ClientConnectorError)
-                or isinstance(exc, aiohttp.ClientSSLError)
-                or attempt == max_retries
-            ):
+            if not isinstance(exc, aiohttp.ClientConnectorError):
+                raise UncertainRequest(f"OpenAI Responses request failed: {type(exc).__name__}") from None
+            if isinstance(exc, aiohttp.ClientSSLError) or attempt == max_retries:
                 raise OpenAIError(
                     f"OpenAI Responses request failed: {type(exc).__name__}"
                 ) from None

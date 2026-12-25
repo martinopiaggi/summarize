@@ -1,6 +1,4 @@
-from pathlib import PurePath
-
-from summarizer.api_utils import TEXT_EXTENSIONS, build_runtime_config
+from summarizer.api_utils import build_runtime_config, has_no_video
 from summarizer.config_file import merge_configs
 from summarizer.progress import clear_progress_callback, set_progress_callback
 
@@ -13,25 +11,17 @@ _STATUS_ICONS = {
 }
 
 
-AUDIO_EXTENSIONS = frozenset({".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus"})
-
-
 def may_have_video(source: str) -> bool:
-    """False for sources visual mode cannot use: text files and known audio."""
-    if source.startswith("http"):
-        # A page such as /watch.html can hold a video, so only audio is ruled out.
-        return PurePath(source.split("?")[0].split("#")[0]).suffix.lower() not in AUDIO_EXTENSIONS
-    return PurePath(source).suffix.lower() not in AUDIO_EXTENSIONS | TEXT_EXTENSIONS
+    return not has_no_video(source, "Video URL" if source.startswith("http") else "Local File")
 
 
 def job_config(source, source_type, force_download, sidebar, file_config):
+    if has_no_video(source, source_type):
+        sidebar = dict(sidebar, visual=False)
     merged = merge_configs(file_config, sidebar)
-    config = build_runtime_config(
+    return build_runtime_config(
         merged, source, source_type, verbose=sidebar["verbose"], force_download=force_download
     )
-    if source_type == "TXT" or not may_have_video(source):
-        config["visual"] = False
-    return config
 
 
 def run_summarization(config, status):

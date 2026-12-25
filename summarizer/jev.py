@@ -8,7 +8,7 @@ import time
 import aiohttp
 
 from .config import DEFAULT_CONFIG, JEV_DEFAULTS, get_api_key
-from .exceptions import APIError, ConfigurationError
+from .exceptions import APIError, ConfigurationError, ProviderRejected, UncertainRequest
 from .progress import print_status
 from .proxy import get_proxy_url, should_proxy_url
 from .runtime_env import normalize_config_section
@@ -278,8 +278,13 @@ async def score_units(session, payload, provider, config):
         headers={"Authorization": f"Bearer {provider['api_key']}"},
         json=payload,
         proxy=proxy,
+        allow_redirects=False,
         timeout=aiohttp.ClientTimeout(total=config.get("jev_timeout", 5.0)),
     ) as response:
+        if response.status in (401, 402, 403, 404):
+            raise ProviderRejected(f"JEV request failed (HTTP {response.status})")
+        if response.status in (408, 504):
+            raise UncertainRequest(f"JEV request failed (HTTP {response.status})")
         if response.status != 200:
             raise APIError(f"JEV request failed (HTTP {response.status})")
         return parse_scores(await response.json(), payload)
@@ -322,6 +327,7 @@ async def prefilter_chunks(chunks, config, template=""):
     semaphore = asyncio.Semaphore(config.get("parallel_api_calls", DEFAULT_CONFIG["parallel_api_calls"]))
     failures = 0
     requests = 0
+    rejected = None
 
     async with aiohttp.ClientSession() as session:
         async def filter_one(item, should_filter, plan):
@@ -333,10 +339,25 @@ async def prefilter_chunks(chunks, config, template=""):
             if error is None:
                 try:
                     async def score_batch(payload):
-                        nonlocal requests
-                        async with semaphore:
-                            requests += 1
-                            return await score_units(session, payload, provider, config)
+                        from .reuse import scoring
+
+                        async def send():
+                            nonlocal requests, rejected
+                            async with semaphore:
+                                if rejected:
+                                    raise rejected
+                                requests += 1
+                                try:
+                                    return await score_units(session, payload, provider, config)
+                                except ProviderRejected as exc:
+                                    rejected = exc
+                                    raise
+                                except asyncio.TimeoutError:
+                                    raise UncertainRequest("JEV request timed out") from None
+                                except aiohttp.ServerDisconnectedError:
+                                    raise UncertainRequest("JEV response lost") from None
+
+                        return await scoring(config, provider, payload, send)
 
                     batch_scores = await asyncio.gather(
                         *(score_batch(payload) for _, payload in batches),

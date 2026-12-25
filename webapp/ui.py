@@ -158,8 +158,12 @@ def _run_note(sidebar, source=""):
 def _clear_saved_work():
     from summarizer.reuse import clear_cache
 
-    clear_cache(cache_scope())
-    st.toast("Saved work cleared.")
+    try:
+        clear_cache(cache_scope(), st.session_state.get("cache_settings"))
+    except OSError as exc:
+        st.error(f"Could not clear the cache: {exc}")
+    else:
+        st.toast("Saved work cleared.")
 
 
 def _render_sidebar(providers, default_provider, defaults, prompt_types):
@@ -432,6 +436,9 @@ def _start_job(
         raise RuntimeError("A summarization is already running.")
     config = job_config(source, source_type, force_download, sidebar, file_config)
     config["cache_scope"] = cache_scope()
+    st.session_state["cache_settings"] = {
+        key: config.get(key) for key in ("output_dir", "cache_transcript_persist", "cache_transcript_dir")
+    }
     if source_id:
         config["cache_source_id"] = source_id
     config.update(run_options or {})

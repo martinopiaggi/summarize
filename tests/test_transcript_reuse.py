@@ -3,6 +3,7 @@
 import os
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -270,9 +271,18 @@ def test_disk_evicts_oldest_transcripts_but_not_other_files(tmp_path):
         )
         key, wrote = transcript_cache.put_cached_transcript(config, "a" * 1000)
         assert wrote
-        os.utime(tmp_path / f"{key}.txt", (index + 10, index + 10))
+        modified = time.time() - 10 + index
+        os.utime(tmp_path / f"{key}.txt", (modified, modified))
     names = {path.name for path in tmp_path.iterdir()}
     assert len(names) == 3 and unrelated.name in names and f"{key}.txt" in names
+
+
+def test_expired_disk_transcript_is_not_promoted_back_to_memory(tmp_path):
+    config = url_config(cache_transcript_dir=str(tmp_path), cache_ttl_seconds=60)
+    key, _ = transcript_cache.put_cached_transcript(config, "old")
+    os.utime(tmp_path / f"{key}.txt", (1, 1))
+    transcript_cache.clear_cache()
+    assert lookup(config) is None
 
 
 def test_failed_disk_write_keeps_previous_file_and_the_result(tmp_path):

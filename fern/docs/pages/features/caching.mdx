@@ -47,7 +47,7 @@ Entries may be evicted early. Expiry prevents reuse; it isn't a guarantee of imm
 - **Source:** URLs include their query strings. Local files are checked for changes. Streamlit and HTTP uploads match by content rather than temporary path; Telegram uses stable file identities.
 - **Inputs:** Transcripts depend on language, transcription method, Whisper model, speed, captions, sidecar and sidecar order. Prepared video depends on the source, transport, speed, compression, limits and segment boundaries.
 - **Analysis:** Matching includes the input, prompt, provider, model, output language and token limit. Failed or truncated sections aren't saved as successes. Matching concurrent jobs can share work within one process.
-- **Scope:** Reuse is separate for the local CLI, each Streamlit session, each Telegram chat and each HTTP authorization context. A new Streamlit session won't reuse another session's checkpoints, even on disk. HTTP callers sharing credentials can share cached work.
+- **Scope:** Reuse is separate for the local CLI, each Streamlit session, each Telegram chat and each HTTP authorization context. A new Streamlit session won't reuse another session's checkpoints, even on disk. HTTP callers sharing credentials can share cached work. Without an `Authorization` header, preserve the `summarize_session` cookie to resume across requests.
 
 ## OpenAI upload retention
 

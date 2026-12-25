@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { useEffect, useState } from "react";
-import { Action, ActionPanel, Clipboard, Detail, getPreferenceValues, Icon, showToast, Toast } from "@raycast/api";
+import { Action, ActionPanel, Clipboard, Detail, getPreferenceValues, Icon, LocalStorage, showToast, Toast } from "@raycast/api";
 import { saveSummaryPdf } from "./pdf";
 import { extractSummaryMarkdown } from "./summary-markdown";
 
@@ -13,6 +14,7 @@ interface Preferences {
 
 interface SummarizeResponse {
   success: boolean;
+  incomplete?: boolean;
   source: string;
   summary: string;
   format: string;
@@ -53,10 +55,17 @@ export default function SummaryView(props: Source) {
           return;
         }
         setMarkdown(`Sending to ${endpoint}/summarize...`);
+        // Node fetch has no cookie jar. Give each configured server a private reuse session.
+        const sessionKey = `session:${new URL(endpoint).origin}`;
+        let session = await LocalStorage.getItem<string>(sessionKey);
+        if (!session) {
+          session = randomBytes(32).toString("hex");
+          await LocalStorage.setItem(sessionKey, session);
+        }
         const response = await fetch(`${endpoint}/summarize`, {
           signal,
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", Cookie: `summarize_session=${session}` },
           body: JSON.stringify({
             source,
             output_format: "markdown",
@@ -100,6 +109,7 @@ export default function SummaryView(props: Source) {
         result ? (
           <Detail.Metadata>
             <Detail.Metadata.Label title="Source" text={result.source} />
+            {result.incomplete ? <Detail.Metadata.Label title="Status" text="Incomplete" /> : null}
             {result.model ? <Detail.Metadata.Label title="Model" text={result.model} /> : null}
             {result.prompt_type ? <Detail.Metadata.Label title="Style" text={result.prompt_type} /> : null}
             <Detail.Metadata.Label title="Processed in" text={`${result.processing_time_seconds}s`} />
