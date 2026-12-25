@@ -16,14 +16,22 @@ import time
 from typing import Any, Dict, Optional
 
 import requests
+from urllib3.exceptions import NewConnectionError
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_API_URL = "https://api.telegram.org"
+# The worker's connection sits idle during a summary; a silently dropped one
+# would fail the send in a way that cannot be told from a lost confirmation.
+IDLE_CONNECTION_SECONDS = 30
 
 
 class TelegramError(Exception):
-    """A Bot API call failed. ``description`` never contains the bot token."""
+    """A Bot API call failed. ``description`` never contains the bot token.
+
+    ``ambiguous`` means Telegram may have posted the message anyway (e.g. the
+    confirmation timed out), so sending it again could duplicate it.
+    """
 
     def __init__(
         self,
@@ -31,12 +39,14 @@ class TelegramError(Exception):
         error_code: Optional[int] = None,
         retry_after: Optional[float] = None,
         method: str = "",
+        ambiguous: bool = False,
     ):
         super().__init__(description)
         self.description = description
         self.error_code = error_code
         self.retry_after = retry_after
         self.method = method
+        self.ambiguous = ambiguous
 
     @property
     def not_modified(self) -> bool:
@@ -59,6 +69,10 @@ class TelegramAPI:
         if session is None:
             session = requests.Session()
             self._local.session = session
+        now = time.monotonic()
+        if now - getattr(self._local, "used_at", now) > IDLE_CONNECTION_SECONDS:
+            session.close()  # drops pooled connections; the session stays usable
+        self._local.used_at = now
         return session
 
     def _redact(self, value: Any) -> str:
@@ -74,9 +88,12 @@ class TelegramAPI:
     ) -> Any:
         """Call a Bot API method and return its ``result``.
 
-        ``None`` values are dropped. Rate limits (429) and server errors are
-        retried up to ``retries`` times; everything else raises TelegramError.
+        ``None`` values are dropped. Rate limits (429), network and server
+        errors are retried up to ``retries`` times; everything else raises
+        TelegramError. A ``send*`` call that may have reached Telegram is never
+        repeated: it raises with ``ambiguous`` set.
         """
+        posts_message = method.startswith("send")
         url = f"{self.api_url}/bot{self.token}/{method}"
         payload = {key: value for key, value in (params or {}).items() if value is not None}
         attempt = 0
@@ -90,13 +107,16 @@ class TelegramAPI:
                 else:
                     response = self._session().post(url, json=payload, timeout=timeout or self.timeout)
             except requests.RequestException as exc:
-                if attempt < retries:
+                ambiguous = posts_message and not _never_sent(exc)
+                if attempt < retries and not ambiguous:
                     attempt += 1
                     time.sleep(min(2 ** attempt, 10))
                     continue
                 # "from None": the original exception text includes the URL, i.e. the token.
                 raise TelegramError(
-                    f"Network error during {method}: {self._redact(exc)}", method=method
+                    f"Network error during {method}: {self._redact(exc)}",
+                    method=method,
+                    ambiguous=ambiguous,
                 ) from None
 
             try:
@@ -113,11 +133,13 @@ class TelegramAPI:
                 attempt += 1
                 time.sleep(float(retry_after) + 0.5)
                 continue
-            if attempt < retries and isinstance(code, int) and code >= 500:
+            # Not a clear refusal: a gateway or server error, or an unreadable success.
+            ambiguous = posts_message and not 400 <= code < 500
+            if attempt < retries and code >= 500 and not ambiguous:
                 attempt += 1
                 time.sleep(min(2 ** attempt, 10))
                 continue
-            raise TelegramError(description, code, retry_after, method)
+            raise TelegramError(description, code, retry_after, method, ambiguous)
 
     def download_file(self, file_id: str, destination: str, max_bytes: Optional[int] = None) -> str:
         """Download a file sent to the bot to ``destination`` and return the path."""
@@ -161,6 +183,14 @@ class TelegramAPI:
         except requests.RequestException as exc:
             raise TelegramError(f"File download failed: {self._redact(exc)}", method="getFile") from None
         return destination
+
+
+def _never_sent(exc: requests.RequestException) -> bool:
+    """Whether the connection failed before the request could reach Telegram."""
+    if isinstance(exc, requests.ConnectTimeout):
+        return True
+    reason = getattr(exc.args[0], "reason", None) if exc.args else None
+    return isinstance(reason, NewConnectionError)
 
 
 def _form_value(value: Any) -> str:

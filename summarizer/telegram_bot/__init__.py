@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import logging
 import re
+import signal
 import sys
+import threading
 from collections import Counter
 from pathlib import Path
 from typing import Any, List
@@ -52,6 +54,11 @@ def run_from_args(args: Any = None) -> int:
         return EXIT_CONFIG_ERROR
 
     bot = SummarizeBot(options)
+    # systemd and Docker stop a service with SIGTERM: shut down like Ctrl+C, so
+    # the bot can tell users which jobs were interrupted.
+    previous = None
+    if threading.current_thread() is threading.main_thread():
+        previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         bot.run_forever()
     except KeyboardInterrupt:
@@ -63,6 +70,9 @@ def run_from_args(args: Any = None) -> int:
     except (SummarizerError, TelegramError) as exc:  # e.g. no network yet at boot
         print(f"[-] {exc}", file=sys.stderr)
         return EXIT_RETRY
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
     return 0
 
 

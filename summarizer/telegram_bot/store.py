@@ -1,4 +1,4 @@
-"""Per-chat preferences, persisted as a small JSON file.
+"""Per-chat preferences and unfinished jobs, persisted as small JSON files.
 
 Only values a chat changed are stored; everything else falls back to
 summarizer.yaml, so editing the YAML still changes every chat's defaults.
@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any, Dict
@@ -79,13 +80,60 @@ class ChatSettingsStore:
 
     def _save(self) -> None:
         """Write atomically; on failure keep the settings in memory and log."""
+        _write_json(self.path, {"version": 1, "chats": self._chats}, "chat settings")
+
+
+class JobJournal:
+    """Unfinished jobs on disk, so a restart can say what it interrupted.
+
+    It holds only the IDs needed to answer in the right place, never the
+    source: interrupted jobs are reported, not run again.
+    """
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self._lock = threading.Lock()
+        self._jobs: Dict[str, Dict[str, Any]] = {}
+
+    def load(self) -> Dict[str, Dict[str, Any]]:
+        """Entries left behind by the previous run, by job ID."""
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.path.with_name(self.path.name + ".tmp")
-            tmp.write_text(
-                json.dumps({"version": 1, "chats": self._chats}, indent=2, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            os.replace(tmp, self.path)
-        except OSError as exc:
-            logger.warning("Could not save chat settings to %s: %s", self.path, exc)
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as exc:
+            logger.warning("Ignoring unreadable job journal %s: %s", self.path, exc)
+            return {}
+        jobs = raw.get("jobs") if isinstance(raw, dict) else None
+        if not isinstance(jobs, dict):
+            return {}
+        with self._lock:
+            self._jobs = {
+                job_id: entry
+                for job_id, entry in jobs.items()
+                if re.fullmatch(r"[0-9a-f]+", job_id) and isinstance(entry, dict) and entry.get("chat_id")
+            }
+            return dict(self._jobs)
+
+    def put(self, job_id: str, entry: Dict[str, Any]) -> None:
+        with self._lock:
+            self._jobs[job_id] = entry
+            self._save()
+
+    def remove(self, job_id: str) -> None:
+        with self._lock:
+            if self._jobs.pop(job_id, None) is not None:
+                self._save()
+
+    def _save(self) -> None:
+        _write_json(self.path, {"version": 1, "jobs": self._jobs}, "the job journal")
+
+
+def _write_json(path: Path, data: Dict[str, Any], what: str) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.warning("Could not save %s to %s: %s", what, path, exc)

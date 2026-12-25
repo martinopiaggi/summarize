@@ -1,0 +1,491 @@
+"""Telegram bot: delivery recovery, faithful restyles, command inputs and interruptions."""
+
+import json
+import threading
+
+import pytest
+import requests
+import yaml
+from urllib3.exceptions import NewConnectionError, MaxRetryError
+
+from summarizer import transcript_cache
+from summarizer.exceptions import SummarizerError
+from summarizer.pdf import parse_saved_summary
+from summarizer.telegram_bot import api as telegram_api
+from summarizer.telegram_bot.api import TelegramAPI, TelegramError
+from summarizer.telegram_bot.sender import MessageSender
+from summarizer.telegram_bot.sources import url_source
+from test_telegram_bot import (  # noqa: F401 (fixtures)
+    CONFIG_YAML,
+    FRIEND,
+    GROUP,
+    OWNER,
+    FakeCore,
+    _clear_transcript_cache,
+    callback,
+    config_path,
+    make_bot,
+    message,
+)
+
+VIDEO = "https://youtu.be/dQw4w9WgXcQ"
+TIMEOUT = TelegramError("Network error during sendRichMessage", ambiguous=True)
+
+
+def buttons(params):
+    return {b["text"]: b["callback_data"] for row in params["reply_markup"]["inline_keyboard"] for b in row}
+
+
+def press(bot, data, **kwargs):
+    bot.handle_update({"update_id": 90, **callback(data, **kwargs)})
+
+
+def run(bot, text=VIDEO, **kwargs):
+    bot.handle_update({"update_id": 1, "message": message(text, **kwargs)})
+    bot.queue.run_pending()
+
+
+def last_result(bot):
+    return list(bot.results._items.values())[-1]
+
+
+def restyle(bot, result, style):
+    from summarizer.prompts import get_available_prompts
+
+    press(bot, f"res:{result.id}:rs:{list(get_available_prompts()).index(style)}")
+    bot.queue.run_pending()
+
+
+def keep_history(config_path, tmp_path):
+    out = tmp_path / "out"
+    config_path.write_text(CONFIG_YAML + f"  keep-history: true\n  output-dir: {out}\n")
+    return out
+
+
+# ── delivery ─────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("error", [TIMEOUT, TelegramError("Forbidden", 403), ValueError("bug")])
+def test_failed_delivery_keeps_the_summary_and_send_again_runs_no_model(tmp_path, config_path, error):
+    out = keep_history(config_path, tmp_path)
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    api.failures["sendRichMessage"] = error
+    run(bot, message_id=7)
+
+    notice = api.sent("editMessageText")[-1]
+    assert "The summary is ready" in notice["text"] and "Failed" not in notice["text"]
+    assert ("did not confirm" in notice["text"]) == getattr(error, "ambiguous", False)
+    assert len(list(out.glob("*.md"))) == 1
+    assert not api.sent("deleteMessage")
+
+    del api.failures["sendRichMessage"]
+    press(bot, buttons(notice)["📨 Send again"])
+    assert api.sent("answerCallbackQuery")[-1]["text"] == "Sent"
+    assert api.sent("sendRichMessage")[-1]["reply_parameters"]["message_id"] == 7
+    assert api.sent("deleteMessage")[-1]["message_id"] == notice["message_id"]
+    attempts = len(api.sent("sendRichMessage"))
+    press(bot, buttons(notice)["📨 Send again"])
+    assert api.sent("answerCallbackQuery")[-1]["text"] == "Already delivered"
+    assert len(api.sent("sendRichMessage")) == attempts and len(core.configs) == 1
+
+
+def test_undelivered_summary_is_found_again_through_status(tmp_path, config_path):
+    bot, api = make_bot(tmp_path, config_path)
+    offline = TelegramError("Network error")
+    api.failures.update(sendRichMessage=offline, sendMessage=offline, editMessageText=offline)
+    run(bot)
+    api.failures.clear()
+
+    bot.handle_update({"update_id": 2, "message": message("/status", user=FRIEND)})
+    assert "Nothing running" in api.sent("sendMessage")[-1]["text"]  # not another chat's
+    bot.handle_update({"update_id": 3, "message": message("/status")})
+    press(bot, buttons(api.sent("sendMessage")[-1])["📨 Send again"])
+    assert last_result(bot).undelivered is False
+    bot.handle_update({"update_id": 4, "message": message("/status")})
+    assert "Nothing running" in api.sent("sendMessage")[-1]["text"]
+
+
+@pytest.mark.parametrize("rich", [True, False])
+def test_send_again_resumes_after_the_parts_that_arrived(tmp_path, config_path, rich):
+    core = FakeCore("\n\n".join(f"## Section {i}\n\n" + "word " * 700 for i in range(30)))
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    bot.sender.rich_supported = rich
+    method, call = ("sendRichMessage" if rich else "sendMessage"), api.call
+    arrived, fail = [], [True]
+
+    def flaky(name, params=None, **kwargs):
+        text = (params or {}).get("text") or ((params or {}).get("rich_message") or {}).get("markdown", "")
+        if name == method and "word word" in text:
+            if len(arrived) == 2 and fail:
+                raise TIMEOUT
+            arrived.append(text)
+        return call(name, params, **kwargs)
+
+    api.call = flaky
+    run(bot)
+    assert len(arrived) == 2
+    fail.clear()
+    press(bot, f"res:{last_result(bot).id}:send")
+    assert len(arrived) > 2 and len(set(arrived)) == len(arrived)
+    assert "".join(arrived).count("## Section") == 30
+
+
+def test_failed_attachment_leaves_the_delivered_summary_alone(tmp_path, config_path):
+    out = keep_history(config_path, tmp_path)
+    bot, api = make_bot(tmp_path, config_path)
+    bot.store.update(OWNER, attach_markdown=True)
+    api.failures["sendDocument"] = TelegramError("Bad Gateway", 502, ambiguous=True)
+    run(bot)
+    assert len(api.sent("sendRichMessage")) == 1 and len(list(out.glob("*.md"))) == 1
+    assert not any("Failed" in m["text"] for m in api.sent("editMessageText"))
+    assert ".md file may not" in api.sent("sendMessage")[-1]["text"]
+    assert not last_result(bot).undelivered
+
+    press(bot, f"res:{last_result(bot).id}:md")  # the button answers instead of hanging
+    assert "did not confirm" in api.sent("answerCallbackQuery")[-1]["text"]
+
+
+class FakeResponse:
+    def __init__(self, status, body):
+        self.status_code, self.body = status, body
+
+    def json(self):
+        if self.body is None:
+            raise ValueError("not JSON")
+        return self.body
+
+
+REFUSED = requests.ConnectionError(MaxRetryError(None, "/", NewConnectionError(None, "refused")))
+OK = FakeResponse(200, {"ok": True, "result": {"message_id": 1}})
+
+
+@pytest.mark.parametrize(
+    "method, outcome, calls, ambiguous",
+    [
+        ("sendMessage", requests.ReadTimeout("123:SECRET"), 1, True),
+        ("sendMessage", requests.ConnectionError("Connection aborted"), 1, True),
+        ("sendMessage", FakeResponse(502, None), 1, True),
+        ("sendMessage", FakeResponse(200, None), 1, True),
+        ("sendMessage", FakeResponse(400, {"ok": False, "error_code": 400}), 1, False),
+        ("sendMessage", REFUSED, 2, None),
+        ("sendMessage", requests.ConnectTimeout(), 2, None),
+        ("sendMessage", FakeResponse(429, {"ok": False, "error_code": 429, "parameters": {"retry_after": 1}}), 2, None),
+        ("editMessageText", requests.ReadTimeout(), 2, None),
+        ("getMe", FakeResponse(502, None), 2, None),
+    ],
+)
+def test_only_requests_that_cannot_post_twice_are_retried(monkeypatch, method, outcome, calls, ambiguous):
+    monkeypatch.setattr(telegram_api.time, "sleep", lambda seconds: None)
+    api, posted = TelegramAPI("123:SECRET"), []
+
+    def post(url, **kwargs):
+        posted.append(url)
+        answer = outcome if len(posted) == 1 else OK
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(api._session(), "post", post)
+    if ambiguous is None:
+        assert api.call(method) == {"message_id": 1}
+    else:
+        with pytest.raises(TelegramError) as info:
+            api.call(method)
+        assert info.value.ambiguous is ambiguous and "SECRET" not in str(info.value)
+    assert len(posted) == calls
+
+
+def test_idle_connections_are_not_reused(monkeypatch):
+    now, closed = [0.0], []
+    monkeypatch.setattr(telegram_api.time, "monotonic", lambda: now[0])
+    api = TelegramAPI("1:x")
+    monkeypatch.setattr(api._session(), "close", lambda: closed.append(now[0]))
+    for now[0] in (10.0, 100.0, 101.0):
+        api._session()
+    assert closed == [100.0]
+
+
+# ── restyle and transcripts ──────────────────────────────────────────────────
+
+
+def test_restyle_keeps_the_original_settings_and_reads_keys_again(tmp_path, config_path):
+    config_path.write_text(CONFIG_YAML.replace("gpt-oss-120b", "gpt-oss-120b\n    api_key: sk-old"))
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    bot.store.update(OWNER, output_language="Italian")
+    run(bot)
+    result = last_result(bot)
+    assert core.configs[0]["api_key"] == "sk-old" and "sk-old" not in repr(result)
+
+    bot.store.update(OWNER, output_language="French", visual=True, provider="gemini", force_download=True)
+    config_path.write_text(config_path.read_text().replace("sk-old", "sk-new").replace("10000", "20000"))
+    restyle(bot, result, "Research")
+    first, second = core.configs
+    changed = {key for key in first if first[key] != second.get(key)}
+    assert changed == {"prompt_type", "api_key"}
+    assert (second["prompt_type"], second["api_key"]) == ("Research", "sk-new")
+    assert second["regenerate"] is False
+
+    restyle(bot, last_result(bot), "Research")  # the same style again asks for a new answer
+    assert core.configs[-1]["regenerate"] is True and core.configs[-1]["output_language"] == "Italian"
+
+
+def test_restyle_never_sends_a_key_to_an_endpoint_it_was_not_set_for(tmp_path, config_path):
+    core = FakeCore()
+    bot, _ = make_bot(tmp_path, config_path, core=core)
+    run(bot)
+    data = yaml.safe_load(CONFIG_YAML)
+    data["providers"]["groq"].update(base_url="https://elsewhere.example/v1", api_key="sk-elsewhere")
+    config_path.write_text(yaml.safe_dump(data))
+    restyle(bot, last_result(bot), "Research")
+    assert core.configs[-1]["base_url"] == "https://api.groq.com/openai/v1"
+    assert "api_key" not in core.configs[-1]
+
+
+def test_jev_keys_are_not_kept_but_reach_a_restyle(tmp_path, config_path):
+    data = yaml.safe_load(CONFIG_YAML)
+    data["providers"]["openrouter"] = {"base_url": "https://openrouter.ai/api/v1", "model": "m", "api_key": "sk-jev"}
+    data["defaults"]["use-jev-prefiltering"] = True
+    config_path.write_text(yaml.safe_dump(data))
+    core = FakeCore()
+    bot, _ = make_bot(tmp_path, config_path, core=core)
+    run(bot)
+    assert "sk-jev" not in repr(last_result(bot))
+    restyle(bot, last_result(bot), "Research")
+    assert core.configs[1]["jev_provider_config"] == core.configs[0]["jev_provider_config"]
+
+
+def test_transcript_belongs_to_the_result_not_to_the_url(tmp_path, config_path):
+    bot, api = make_bot(tmp_path, config_path)
+    run(bot)
+    spoken = last_result(bot)
+    bot.store.update(OWNER, visual=True)
+    run(bot)
+    press(bot, f"res:{last_result(bot).id}:tx")
+    assert "visual mode has no transcript" in api.sent("answerCallbackQuery")[-1]["text"]
+
+    transcript_cache.clear_cache()
+    press(bot, f"res:{spoken.id}:tx")
+    name, data = [files["document"] for method, _, files in api.calls if method == "sendDocument"][-1]
+    assert name.endswith("_transcript.txt") and b"hello transcript" in data
+
+
+def test_jobs_are_scoped_by_chat_with_a_stable_source_identity(tmp_path, config_path):
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    voice = {"file_id": "v1", "file_unique_id": "UNIQ", "file_size": 7}
+    for user in (OWNER, FRIEND):
+        bot.handle_update({"update_id": 1, "message": message(voice=voice, user=user)})
+    bot.queue.run_pending()
+    run(bot)
+    a, b, link = core.configs
+    assert [c["cache_scope"] for c in core.configs] == ["telegram:111", "telegram:222", "telegram:111"]
+    assert a["cache_source_id"] == b["cache_source_id"] == "tg_UNIQ.ogg"
+    assert a["source_url_or_path"] != b["source_url_or_path"]
+    assert not link.get("cache_source_id")
+    assert list((tmp_path / "work").iterdir()) == []
+
+
+def test_visual_mode_is_off_for_direct_audio_links():
+    assert not url_source("https://example.com/ep/1.MP3?token=x").has_video
+    assert url_source("https://example.com/clip.mp4").has_video and url_source(VIDEO).has_video
+
+
+# ── commands ─────────────────────────────────────────────────────────────────
+
+
+def queued(bot):
+    return [(j.source.url or j.source.file_unique_id or j.source.text, j.reply_to) for j in bot.queue.snapshot()[1]]
+
+
+def test_summarize_command_prefers_links_media_and_replies_over_words(tmp_path, config_path):
+    bot, api = make_bot(tmp_path, config_path)
+    video = {"file_id": "f", "file_unique_id": "VID", "file_size": 10}
+    target = message(user=FRIEND, message_id=30, video=video, **GROUP)
+    topic = message(user=FRIEND, message_id=5, forum_topic_created={"name": "t"}, **GROUP)
+    cases = [
+        (dict(text="/s look youtu.be/abc", entities=[{"type": "url", "offset": 8, "length": 12}]), "https://youtu.be/abc"),
+        (dict(text="/s youtu.be/abc"), "https://youtu.be/abc"),
+        (dict(text="/s this", entities=[{"type": "text_link", "offset": 3, "length": 4, "url": VIDEO}]), VIDEO),
+        (dict(text="/s please", reply_to_message=target), "VID"),
+        (dict(text=f"/s {VIDEO}", reply_to_message=target), VIDEO),
+        (dict(caption="/s please", video={**video, "file_unique_id": "OWN"}, reply_to_message=target), "OWN"),
+        (dict(text="/s some text to summarize", reply_to_message=topic), "some text to summarize"),
+    ]
+    for fields, expected in cases:
+        bot.handle_update({"update_id": 1, "message": message(message_id=1, **fields, **GROUP)})
+        assert queued(bot) == [(expected, 30 if expected == "VID" else 1)]
+        bot.queue.cancel(GROUP["chat"], OWNER)
+
+
+# ── history ──────────────────────────────────────────────────────────────────
+
+
+def test_history_files_never_collide_and_keep_the_full_metadata(tmp_path, config_path, monkeypatch):
+    out = keep_history(config_path, tmp_path)
+    bot, api = make_bot(tmp_path, config_path)
+    monkeypatch.setattr("summarizer.telegram_bot.jobs.time.time", lambda: 1_700_000_000.0)
+    links = [f"https://www.youtube.com/watch?v=dQw4w9WgXc{i}&x={'y' * 80}--z" for i in range(2)]
+    for link in links:
+        run(bot, link)
+        last_result(bot).created = 1_700_000_000.0
+    files = sorted(out.glob("*.md"))
+    assert len(files) == 2
+    seen = set()
+    for path in files:
+        body, source, when = parse_saved_summary(path.read_text(encoding="utf-8"))
+        text, _, comment = body.rstrip().rpartition("\n\n<!-- summarize: ")
+        meta = json.loads(comment.removesuffix(" -->"))
+        assert text == FakeCore().summary and "--" not in comment.removesuffix(" -->")
+        assert meta["source"] == source and when.isoformat() == meta["generated_at"]
+        assert (meta["mode"], meta["style"], meta["model"]) == (
+            "transcript", "Questions and answers", "openai/gpt-oss-120b",
+        )
+        seen.add(source)
+    assert seen == set(links)
+
+
+# ── interruptions ────────────────────────────────────────────────────────────
+
+
+def stop_polling_after(api, updates, before_stop=lambda: None):
+    """Deliver ``updates`` once, then behave like Ctrl+C or SIGTERM."""
+    call, batches = api.call, [updates]
+
+    def poll(name, params=None, **kwargs):
+        if name == "getUpdates" and not (params or {}).get("limit"):
+            if batches:
+                return batches.pop()
+            before_stop()
+            raise KeyboardInterrupt
+        return call(name, params, **kwargs)
+
+    api.call = poll
+
+
+def test_shutdown_reports_running_and_queued_jobs(tmp_path, config_path):
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def slow(config):
+        started.set()
+        release.wait(5)
+        return "# Late"
+
+    bot, api = make_bot(tmp_path, config_path, core=slow)
+    execute = bot.queue._execute
+    bot.queue._execute = lambda job: (execute(job), finished.set())
+    updates = [{"update_id": 5, "message": message(f"{VIDEO} https://youtu.be/second")}]
+    stop_polling_after(api, updates, lambda: started.wait(5))
+    with pytest.raises(KeyboardInterrupt):
+        bot.run_forever()
+    release.set()
+    assert finished.wait(5)
+
+    final = {edit["message_id"]: edit["text"] for edit in api.sent("editMessageText")}
+    running, waiting = sorted(final)
+    assert "Interrupted" in final[running] and "Not started" in final[waiting]
+    assert not api.sent("sendRichMessage")  # it was reported as interrupted, so it stays that way
+    # Confirmed with Telegram, or the same updates would run again at the next start.
+    assert api.sent("getUpdates") == [{"offset": 6, "limit": 1, "timeout": 0}]
+    assert json.loads(bot.journal.path.read_text())["jobs"] == {}
+
+
+def test_shutdown_lets_a_summary_being_sent_finish(tmp_path, config_path):
+    sending, release = threading.Event(), threading.Event()
+    bot, api = make_bot(tmp_path, config_path)
+    send = bot.sender.send_summary
+
+    def slow_send(*args, **kwargs):
+        sending.set()
+        release.wait(5)
+        send(*args, **kwargs)
+
+    bot.sender.send_summary = slow_send
+    stop_polling_after(
+        api,
+        [{"update_id": 5, "message": message(VIDEO)}],
+        lambda: (sending.wait(5), threading.Timer(0.05, release.set).start()),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        bot.run_forever()
+    assert len(api.sent("sendRichMessage")) == 1
+    assert not any("nterrupted" in edit["text"] for edit in api.sent("editMessageText"))
+
+
+def test_a_crash_is_reported_once_at_the_next_start(tmp_path, config_path):
+    bot, _ = make_bot(tmp_path, config_path)
+    bot.handle_update({"update_id": 1, "message": message("private words " * 80)})
+    job = bot.queue.snapshot()[1][0]
+    job.stage = "running"
+    bot.journal.put(job.id, job.journal_entry())
+    assert "private words" not in bot.journal.path.read_text()
+    leftover = bot.runner.job_dir(job.id)
+    leftover.mkdir(parents=True)
+
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)  # the process died and restarted
+    stop_polling_after(api, [])
+    with pytest.raises(KeyboardInterrupt):
+        bot.run_forever()
+    edits = api.sent("editMessageText")
+    assert [edit["message_id"] for edit in edits] == [job.status_message_id]
+    assert "Interrupted" in edits[0]["text"] and not core.configs and not leftover.exists()
+    assert bot.journal.load() == {}
+
+
+def test_finished_failed_and_cancelled_jobs_leave_no_journal_entry(tmp_path, config_path):
+    def broken(config):
+        raise SummarizerError("no")
+
+    for core in (FakeCore(), broken):
+        bot, _ = make_bot(tmp_path, config_path, core=core)
+        bot.handle_update({"update_id": 1, "message": message(VIDEO)})
+        assert len(bot.journal.load()) == 1
+        bot.queue.run_pending()
+        assert bot.journal.load() == {}
+    bot.handle_update({"update_id": 2, "message": message(VIDEO)})
+    bot.handle_update({"update_id": 3, "message": message("/cancel")})
+    assert bot.journal.load() == {}
+
+
+def test_sigterm_shuts_down_like_ctrl_c(tmp_path, monkeypatch, capsys):
+    import os
+    import signal
+
+    import summarizer.telegram_bot as telegram_bot
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "1:x")
+    before = signal.getsignal(signal.SIGTERM)
+
+    def run_forever(self):
+        assert signal.getsignal(signal.SIGTERM) is not before
+        if os.name == "nt":
+            raise KeyboardInterrupt
+        os.kill(os.getpid(), signal.SIGTERM)
+        threading.Event().wait(5)
+
+    monkeypatch.setattr(telegram_bot.SummarizeBot, "run_forever", run_forever)
+    assert telegram_bot.run_from_args(None) == 0
+    assert "stopped" in capsys.readouterr().out and signal.getsignal(signal.SIGTERM) is before
+
+
+def test_oversized_rich_parts_are_halved_in_order():
+    sent = []
+
+    class API:
+        def call(self, method, params=None, **kwargs):
+            body = params["rich_message"]["markdown"]
+            if len(body) > 6000:
+                raise TelegramError("Bad Request: message is too long", 400)
+            sent.append(params)
+            return {"message_id": len(sent)}
+
+    sender = MessageSender(API())
+    parts = sender.split_summary("\n\n".join(f"P{i} " + "x " * 500 for i in range(20)))
+    sender.send_summary(1, parts, reply_to=9, reply_markup={"k": 1})
+    text = "\n\n".join(p["rich_message"]["markdown"] for p in sent)
+    assert parts == [] and [w for w in text.split() if w[0] == "P"] == [f"P{i}" for i in range(20)]
+    assert [bool(p["reply_parameters"]) for p in sent] == [True] + [False] * (len(sent) - 1)
+    assert [p["reply_markup"] for p in sent] == [None] * (len(sent) - 1) + [{"k": 1}]

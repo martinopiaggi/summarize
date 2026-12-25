@@ -5,7 +5,7 @@ Markdown messages. Callback data stays under Telegram's 64-byte limit:
 
     set:open:<field>  set:val:<field>:<i>  set:tog:<field>  set:reset|home|close
     cfg:open:<field>  cfg:val:<field>:<i>  cfg:dl|home|close
-    res:<result>:md|tx|pdf|rs|back  res:<result>:rs:<i>
+    res:<result>:md|tx|pdf|rs|back|send  res:<result>:rs:<i>
     up:<token>:ok|no
 """
 
@@ -104,14 +104,14 @@ def help_text(is_admin: bool, in_group: bool, username: str = "", reads_all: boo
         "• Text files (.txt, .srt, .vtt, .md…) and long pasted text",
         "",
         "Under each summary: <b>Markdown</b> sends the .md file, <b>Transcript</b> the "
-        "transcript, <b>Restyle</b> redoes it in another style (fast: the transcript is cached), "
+        "transcript, <b>Restyle</b> redoes it in another style with the same settings, "
         "<b>Print PDF</b> a printable PDF.",
         "",
         "<b>Commands</b>",
         "/settings – provider, style and languages for this chat",
         "/style – pick the summary style",
-        "/summarize – summarize a link, or reply to a message with it (short: /s)",
-        "/status – what is running and queued",
+        "/summarize – summarize a link or the text after it, or reply to a message with it (short: /s)",
+        "/status – what is running, queued or could not be delivered",
         "/cancel – drop your queued jobs",
         "/id – your Telegram user and chat IDs",
     ]
@@ -280,6 +280,10 @@ def result_keyboard(result_id: str) -> Dict[str, Any]:
             [button("🖨 Print PDF", f"res:{result_id}:pdf")],
         ]
     )
+
+
+def undelivered_keyboard(result_id: str) -> Dict[str, Any]:
+    return keyboard([[button("📨 Send again", f"res:{result_id}:send"), button("📄 Markdown", f"res:{result_id}:md")]])
 
 
 def restyle_keyboard(result_id: str, current: str) -> Dict[str, Any]:

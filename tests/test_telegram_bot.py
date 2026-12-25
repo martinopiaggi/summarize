@@ -813,6 +813,7 @@ def test_print_pdf_button_sends_the_summary_as_a_pdf(tmp_path, config_path, monk
     bot.handle_update({"update_id": 2, **callback(keyboard[1][0]["callback_data"])})
     name, data = [files["document"] for method, _, files in api.calls if method == "sendDocument"][-1]
     assert name.endswith(".pdf") and data == b"%PDF-fake"
+    assert rendered[0][1].pop("generated_at")  # when it was summarized, not when it was printed
     assert rendered == [(
         FakeCore().summary,
         {

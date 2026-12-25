@@ -11,6 +11,7 @@ from __future__ import annotations
 import html
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 from .api import TelegramAPI, TelegramError
@@ -37,6 +38,20 @@ def _is_too_big(exc: TelegramError) -> bool:
     return exc.error_code == 400 and any(marker in text for marker in _SIZE_ERRORS)
 
 
+@dataclass
+class SummaryPart:
+    """One message of a summary that has not been delivered yet."""
+
+    text: str
+    plain: bool = False  # already converted to the plain-text fallback, footer included
+    halvings: int = 0
+
+
+def _as_plain(part: SummaryPart, footer: Optional[Footer]) -> List[SummaryPart]:
+    text = "\n\n".join(text for text in (part.text, footer.plain if footer else "") if text)
+    return [SummaryPart(chunk, plain=True) for chunk in split_plain(text)]
+
+
 class MessageSender:
     def __init__(self, api: TelegramAPI):
         self.api = api
@@ -44,72 +59,58 @@ class MessageSender:
 
     # ── summaries ──
 
+    @staticmethod
+    def split_summary(markdown: str, footer: Optional[Footer] = None) -> List[SummaryPart]:
+        reserve = len(footer.rich.encode("utf-8")) + 2 if footer and footer.rich else 0
+        return [SummaryPart(text) for text in split_markdown(markdown, max_bytes=RICH_PART_BYTES - reserve) or [""]]
+
     def send_summary(
         self,
         chat_id: int,
-        markdown: str,
+        parts: List[SummaryPart],
         footer: Optional[Footer] = None,
         *,
         reply_to: Optional[int] = None,
         thread_id: Optional[int] = None,
         reply_markup: Optional[Dict[str, Any]] = None,
-    ) -> List[Dict[str, Any]]:
-        """Send a Markdown document; the keyboard and footer go on the last part."""
-        reserve = len(footer.rich.encode("utf-8")) + 2 if footer and footer.rich else 0
-        parts = split_markdown(markdown, max_bytes=RICH_PART_BYTES - reserve) or [""]
-        sent: List[Dict[str, Any]] = []
-        for index, part in enumerate(parts):
-            last = index == len(parts) - 1
-            sent += self._send_part(
-                chat_id,
-                part,
-                footer if last else None,
-                reply_to=reply_to if index == 0 else None,
-                thread_id=thread_id,
-                reply_markup=reply_markup if last else None,
-            )
-        return sent
+    ) -> None:
+        """Send the parts in order; the keyboard and footer go on the last one.
 
-    def _send_part(self, chat_id, part, footer, *, reply_to, thread_id, reply_markup, depth=0):
-        if self.rich_supported:
-            body = "\n\n".join(text for text in (part, footer.rich if footer else "") if text)
-            try:
-                return [
-                    self.api.call(
-                        "sendRichMessage",
-                        {
-                            "chat_id": chat_id,
-                            "message_thread_id": thread_id,
-                            "rich_message": {"markdown": body},
-                            "reply_parameters": reply_parameters(reply_to),
-                            "reply_markup": reply_markup,
-                        },
-                    )
-                ]
-            except TelegramError as exc:
-                if _is_unsupported(exc):
-                    self.rich_supported = False
-                    logger.warning("Bot API server has no rich messages (%s); using plain text", exc.description)
-                elif _is_too_big(exc) and depth < 3 and len(halves := halve_markdown(part)) > 1:
-                    sent = []
-                    for index, half in enumerate(halves):
-                        last = index == len(halves) - 1
-                        sent += self._send_part(
-                            chat_id,
-                            half,
-                            footer if last else None,
-                            reply_to=reply_to if index == 0 else None,
-                            thread_id=thread_id,
-                            reply_markup=reply_markup if last else None,
-                            depth=depth + 1,
-                        )
-                    return sent
-                elif exc.error_code != 400:
-                    raise
-                else:
-                    logger.warning("Telegram rejected a rich message (%s); sending plain text", exc.description)
-        plain = "\n\n".join(text for text in (part, footer.plain if footer else "") if text)
-        return self.send_plain(chat_id, plain, reply_to=reply_to, thread_id=thread_id, reply_markup=reply_markup)
+        Delivered parts are removed from ``parts``. After an error it holds
+        exactly what is still missing, so a later call resumes from there.
+        """
+        while parts:
+            part, last = parts[0], len(parts) == 1
+            params = {
+                "chat_id": chat_id,
+                "message_thread_id": thread_id,
+                "reply_parameters": reply_parameters(reply_to),
+                "reply_markup": reply_markup if last else None,
+            }
+            if part.plain:
+                self._send_text(part.text, params)
+            elif not self.rich_supported:
+                parts[:1] = _as_plain(part, footer if last else None)
+                continue
+            else:
+                body = "\n\n".join(text for text in (part.text, footer.rich if footer and last else "") if text)
+                try:
+                    self.api.call("sendRichMessage", {**params, "rich_message": {"markdown": body}})
+                except TelegramError as exc:
+                    if _is_unsupported(exc):
+                        self.rich_supported = False
+                        logger.warning("Bot API server has no rich messages (%s); using plain text", exc.description)
+                    elif _is_too_big(exc) and part.halvings < 3 and len(halves := halve_markdown(part.text)) > 1:
+                        parts[:1] = [SummaryPart(half, halvings=part.halvings + 1) for half in halves]
+                        continue
+                    elif exc.error_code != 400:
+                        raise
+                    else:
+                        logger.warning("Telegram rejected a rich message (%s); sending plain text", exc.description)
+                    parts[:1] = _as_plain(part, footer if last else None)
+                    continue
+            parts.pop(0)
+            reply_to = None
 
     # ── plain and HTML messages (status, settings, help) ──
 
@@ -118,19 +119,20 @@ class MessageSender:
         sent = []
         for index, chunk in enumerate(chunks):
             sent.append(
-                self.api.call(
-                    "sendMessage",
+                self._send_text(
+                    chunk,
                     {
                         "chat_id": chat_id,
                         "message_thread_id": thread_id,
-                        "text": chunk,
                         "reply_parameters": reply_parameters(reply_to) if index == 0 else None,
                         "reply_markup": reply_markup if index == len(chunks) - 1 else None,
-                        "link_preview_options": {"is_disabled": True},
                     },
                 )
             )
         return sent
+
+    def _send_text(self, text: str, params: Dict[str, Any]) -> Dict[str, Any]:
+        return self.api.call("sendMessage", {**params, "text": text, "link_preview_options": {"is_disabled": True}})
 
     def send_html(self, chat_id, text, *, reply_to=None, thread_id=None, reply_markup=None):
         params = {
@@ -162,23 +164,28 @@ class MessageSender:
             }
         )
 
-    def edit_plain(self, chat_id, message_id, text, reply_markup=None) -> None:
-        self._edit(
+    def edit_plain(self, chat_id, message_id, text, reply_markup=None, *, retries=0, timeout=None) -> bool:
+        """Edit a message; returns whether it now shows ``text``."""
+        return self._edit(
             {
                 "chat_id": chat_id,
                 "message_id": message_id,
                 "text": split_plain(text)[0],
                 "reply_markup": reply_markup,
                 "link_preview_options": {"is_disabled": True},
-            }
+            },
+            retries=retries,
+            timeout=timeout,
         )
 
-    def _edit(self, params) -> None:
+    def _edit(self, params, retries=0, timeout=None) -> bool:
         try:
-            self.api.call("editMessageText", params, retries=0)
+            self.api.call("editMessageText", params, retries=retries, timeout=timeout)
         except TelegramError as exc:
             if not exc.not_modified:
                 logger.debug("editMessageText failed: %s", exc.description)
+                return False
+        return True
 
     def edit_markup(self, chat_id, message_id, reply_markup) -> None:
         try:

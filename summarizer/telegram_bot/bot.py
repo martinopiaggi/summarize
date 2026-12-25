@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import shutil
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -13,20 +14,22 @@ from ..exceptions import ConfigurationError, SummarizerError
 from ..pdf import PdfExportError
 from ..prompts import get_available_prompts
 from ..runtime_env import normalize_config_key
-from ..transcript_cache import get_cached_transcript
 from . import config_admin, ui
 from .api import TelegramAPI, TelegramError
 from .config_admin import MAX_CONFIG_BYTES
 from .formatting import escape_html as esc
 from .jobs import (
     MAX_QUEUED_PER_USER,
+    SHUTDOWN_REQUEST_TIMEOUT,
     Job,
     JobQueue,
     JobRunner,
+    Result,
     ResultStore,
     pdf_file,
     summary_file,
     too_big_message,
+    transcript_file,
 )
 from .options import BotOptions, ensure_private_dir
 from .runtime import effective_config, load_file_config, providers_of
@@ -34,19 +37,18 @@ from .sender import MessageSender
 from .sources import (
     Source,
     UnsupportedMessage,
-    extract_urls,
     is_config_document,
-    media_source,
+    sources_from_command,
     sources_from_message,
-    url_source,
 )
-from .store import ChatSettingsStore
+from .store import ChatSettingsStore, JobJournal
 
 logger = logging.getLogger(__name__)
 
 GROUP_TYPES = ("group", "supergroup")
 UPLOAD_TTL_SECONDS = 600
 UNAUTHORIZED_REPLY_INTERVAL = 600
+SHUTDOWN_DELIVERY_SECONDS = 5.0  # Docker kills a container 10 s after asking it to stop
 
 USER_COMMANDS = [
     ("summarize", "Summarize a link, or reply to a message with it"),
@@ -75,7 +77,10 @@ class SummarizeBot:
         self.sender = MessageSender(self.api)
         self.store = ChatSettingsStore(options.state_file)
         self.results = ResultStore()
-        self.runner = JobRunner(options, self.api, self.sender, self.store, self.results, core_main)
+        self.journal = JobJournal(options.state_file.with_suffix(".jobs.json"))
+        self.runner = JobRunner(
+            options, self.api, self.sender, self.store, self.results, self.journal, core_main
+        )
         self.queue = JobQueue(self.runner.run, on_advance=self._refresh_positions)
         self.bot_id: Optional[int] = None
         self.username = ""
@@ -128,6 +133,7 @@ class SummarizeBot:
                 "Message @%s to get yours.",
                 self.username,
             )
+        self._report_previous_interruptions()
         self.queue.start()
         offset: Optional[int] = None
         failures = 0
@@ -163,10 +169,47 @@ class SummarizeBot:
                     offset = update["update_id"] + 1
                     self.handle_update(update)
         finally:
-            self.queue.stop()
+            self._shut_down(offset)
 
     def stop(self) -> None:
         self._stop.set()
+
+    def _shut_down(self, offset: Optional[int]) -> None:
+        """Tell users which jobs were lost; whatever cannot be told now is told at the next start."""
+        running, jobs = self.queue.stop()
+        if offset is not None:
+            # Confirm the updates handled so far: Telegram would deliver them
+            # again at the next start and their jobs would run twice.
+            try:
+                self.api.call(
+                    "getUpdates", {"offset": offset, "limit": 1, "timeout": 0},
+                    timeout=SHUTDOWN_REQUEST_TIMEOUT, retries=0,
+                )
+            except TelegramError as exc:
+                logger.warning("Could not confirm the last updates: %s", exc.description)
+        delivering = False
+        if running:
+            entry = running.journal_entry()
+            if self.runner.interrupt(running):
+                self._report_interruption(running.id, entry)
+            else:
+                delivering = True
+        for job in jobs:
+            entry = job.journal_entry()
+            self.runner.interrupt(job)
+            self._report_interruption(job.id, entry)
+        if delivering:
+            self.queue.join(SHUTDOWN_DELIVERY_SECONDS)
+
+    def _report_interruption(self, job_id: str, entry: Dict[str, Any]) -> None:
+        if self.runner.report_interrupted(entry):
+            self.journal.remove(job_id)
+
+    def _report_previous_interruptions(self) -> None:
+        for job_id, entry in self.journal.load().items():
+            shutil.rmtree(self.runner.job_dir(job_id), ignore_errors=True)
+            self.runner.report_interrupted(entry)
+            self.journal.remove(job_id)  # one try: the message or the chat may be gone
 
     # ── dispatch ──
 
@@ -339,14 +382,16 @@ class SummarizeBot:
         self,
         message: Dict[str, Any],
         source: Source,
-        overrides: Optional[Dict[str, Any]] = None,
         reply_to: Optional[int] = None,
+        restyle_of: Optional[Result] = None,
+        prompt_type: str = "",
     ) -> Optional[Job]:
         chat_id, user_id = message["chat"]["id"], (message.get("from") or {}).get("id")
         if source.kind == "file" and source.file_size > self.options.max_file_bytes:
             self._reply(message, esc(too_big_message(source.file_size, self.options)))
             return None
-        if source.media == "animation" and not self._visual_enabled(chat_id):
+        visual = restyle_of.config.get("visual") if restyle_of else self._visual_enabled(chat_id)
+        if source.media == "animation" and not visual:
             self._reply(message, "This animation has no audio to transcribe. Turn on <b>Visual</b> in /settings to summarize it.")
             return None
         if self.queue.count_for_user(user_id) >= MAX_QUEUED_PER_USER:
@@ -359,7 +404,8 @@ class SummarizeBot:
             source=source,
             reply_to=reply_to or message.get("message_id"),
             thread_id=_thread_id(message),
-            overrides=dict(overrides or {}),
+            restyle_of=restyle_of,
+            prompt_type=prompt_type,
         )
         ahead = self.queue.ahead()
         status = "⏳ Starting…" if not ahead else f"🕒 Queued (#{ahead + 1})"
@@ -370,6 +416,7 @@ class SummarizeBot:
             job.status_message_id = sent[0].get("message_id") if sent else None
         except TelegramError as exc:
             logger.warning("Could not send status message: %s", exc.description)
+        self.journal.put(job.id, job.journal_entry())
         self.queue.submit(job)
         return job
 
@@ -382,7 +429,7 @@ class SummarizeBot:
 
     def _refresh_positions(self, waiting: List[Job]) -> None:
         for position, job in enumerate(waiting[:5], start=2):
-            if job.status_message_id:
+            if job.status_message_id and job.stage == "queued":
                 self.sender.edit_plain(job.chat_id, job.status_message_id, f"🕒 Queued (#{position})\n{job.describe()}")
 
     # ── commands ──
@@ -489,22 +536,9 @@ class SummarizeBot:
         )
 
     def cmd_summarize(self, message, args) -> None:
-        """Summarize the links in ``args``, the attached media, or the replied-to message."""
-        sources: List[Source] = []
-        reply_to = None
+        """Summarize the links or media of the command, the replied-to message, or its text."""
         try:
-            own_media = media_source(message)  # a video sent with /summarize as caption
-            urls = extract_urls(args) if args else []
-            if urls:
-                sources = [url_source(url) for url in urls]
-            elif own_media:
-                sources = [own_media]
-            elif args:
-                sources = sources_from_message({"text": args}, explicit=True)
-            elif message.get("reply_to_message"):
-                target = message["reply_to_message"]
-                sources = sources_from_message(target, explicit=True)
-                reply_to = target.get("message_id")
+            sources, reply_to = sources_from_command(message, args)
         except UnsupportedMessage as exc:
             self._reply(message, esc(exc))
             return
@@ -513,7 +547,7 @@ class SummarizeBot:
             self._reply(
                 message,
                 "Reply to a video, voice message or link with /summarize (or just /s), "
-                "or send <code>/s https://…</code>",
+                "or send <code>/s https://…</code> or /s followed by the text itself.",
             )
             return
         for source in sources:
@@ -522,8 +556,16 @@ class SummarizeBot:
     def cmd_status(self, message, args) -> None:
         running, pending = self.queue.snapshot()
         user_id = (message.get("from") or {}).get("id")
+        undelivered = self.results.undelivered(message["chat"]["id"])
+        for result in undelivered[-5:]:
+            self._reply(
+                message,
+                f"📭 Finished but not delivered: {esc(result.job.describe())}",
+                ui.undelivered_keyboard(result.id),
+            )
         if not running and not pending:
-            self._reply(message, "Nothing running. Send me something to summarize.")
+            if not undelivered:
+                self._reply(message, "Nothing running. Send me something to summarize.")
             return
         lines = []
         if running:
@@ -538,6 +580,7 @@ class SummarizeBot:
         user_id = (message.get("from") or {}).get("id")
         cancelled = self.queue.cancel(message["chat"]["id"], user_id)
         for job in cancelled:
+            self.journal.remove(job.id)
             if job.status_message_id:
                 self.sender.edit_plain(job.chat_id, job.status_message_id, f"✖ Cancelled\n{job.describe()}")
         note = " The running job cannot be stopped." if self.queue.snapshot()[0] else ""
@@ -654,7 +697,15 @@ class SummarizeBot:
             "res": self._on_result,
             "up": self._on_upload,
         }.get(prefix)
-        notice = handler(query, message, rest) if handler else "This button has expired"
+        try:
+            notice = handler(query, message, rest) if handler else "This button has expired"
+        except TelegramError as exc:  # a file could not be sent
+            logger.warning("Button %s failed: %s", prefix, exc.description)
+            notice = (
+                "Telegram did not confirm the file. Try again if it does not appear."
+                if exc.ambiguous
+                else f"Could not send it: {exc.description}"[:190]
+            )
         self.sender.answer_callback(query["id"], notice)
 
     def _on_settings(self, query, message, rest) -> Optional[str]:
@@ -768,6 +819,8 @@ class SummarizeBot:
             self.sender.edit_markup(chat_id, message_id, None)
             return "This result has expired. Send the source again."
         thread_id = _thread_id(message)
+        if action == "send":
+            return self.runner.deliver(result)
         if action == "md":
             name, data = summary_file(result)
             self.sender.send_document(chat_id, name, data, reply_to=message_id, thread_id=thread_id)
@@ -780,12 +833,11 @@ class SummarizeBot:
             self.sender.send_document(chat_id, name, data, reply_to=message_id, thread_id=thread_id)
             return None
         if action == "tx":
-            transcript = get_cached_transcript(result.config)[0]
-            if not transcript:
-                reason = "visual mode has no transcript" if result.config.get("visual") else "it is no longer cached"
+            if not result.transcript:
+                reason = "visual mode has no transcript" if result.config.get("visual") else "it was not kept"
                 return f"No transcript available ({reason})"
-            name = summary_file(result)[0].replace(".md", "_transcript.txt")
-            self.sender.send_document(chat_id, name, transcript.encode("utf-8"), reply_to=message_id, thread_id=thread_id)
+            name, data = transcript_file(result)
+            self.sender.send_document(chat_id, name, data, reply_to=message_id, thread_id=thread_id)
             return None
         if action == "rs":
             self.sender.edit_markup(chat_id, message_id, ui.restyle_keyboard(result_id, result.prompt_type))
@@ -806,8 +858,9 @@ class SummarizeBot:
                 "message_thread_id": result.job.thread_id,
                 "is_topic_message": bool(result.job.thread_id),
             }
-            job = self.enqueue(fake_message, result.job.source, overrides={"prompt_type": styles[int(index)]})
-            return f"Restyling as {styles[int(index)]}" if job else None
+            style = styles[int(index)]
+            job = self.enqueue(fake_message, result.job.source, restyle_of=result, prompt_type=style)
+            return f"Restyling as {style}" if job else None
         return None
 
     def _on_upload(self, query, message, rest) -> Optional[str]:

@@ -7,7 +7,7 @@ import mimetypes
 import os
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from ..api_utils import TEXT_EXTENSIONS, url_source_type
@@ -26,6 +26,7 @@ MAX_URLS_PER_MESSAGE = 5
 AUTO_TEXT_MIN_CHARS = 800
 
 _URL_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
+_BARE_LINK_RE = re.compile(r"(?:[\w-]+\.)+[a-z]{2,}/\S*", re.IGNORECASE)
 _TRAILING_PUNCTUATION = ".,;:!?)]}>»\"'"
 
 
@@ -54,8 +55,8 @@ class Source:
     @property
     def has_video(self) -> bool:
         """Whether visual mode can use this source."""
-        if self.kind == "url":
-            return True
+        if self.kind == "url":  # a direct link to an audio file has no frames
+            return os.path.splitext(urlparse(self.url).path)[1].lower() not in AUDIO_EXTENSIONS
         if self.kind != "file":
             return False
         return self.media in ("video", "video_note", "animation") or self.extension in VIDEO_EXTENSIONS
@@ -220,3 +221,28 @@ def sources_from_message(message: Dict[str, Any], explicit: bool = False) -> Lis
     if message.get("photo") or message.get("sticker"):
         raise UnsupportedMessage("I can't summarize photos or stickers. Send a video, audio or link.")
     return []
+
+
+def sources_from_command(message: Dict[str, Any], args: str) -> Tuple[List[Source], Optional[int]]:
+    """What /summarize refers to, and the replied-to message ID when it is that.
+
+    Links in the command win, then media sent with it, then the message it
+    replies to. The words after the command are the source only when there is
+    nothing else: "/s please" under a video means the video.
+    """
+    text = message.get("text") or message.get("caption") or ""
+    urls = extract_urls(text, message.get("entities") or message.get("caption_entities"))
+    if not urls and _BARE_LINK_RE.fullmatch(args):
+        urls = ["https://" + args]
+    if urls:
+        return [url_source(url) for url in urls], None
+    media = media_source(message)
+    if media:
+        return [media], None
+    target = message.get("reply_to_message")
+    if target:
+        # Forum topics make every message a reply to an empty service message.
+        sources = sources_from_message(target, explicit=True)
+        if sources:
+            return sources, target.get("message_id")
+    return ([text_source(args)] if args else []), None
