@@ -7,7 +7,6 @@ from typing import Optional
 from urllib.parse import urlparse
 import requests
 from ..exceptions import AudioProcessingError, TranscriptError
-from ..handlers import process_audio_file
 from ..progress import ProgressSpinner, print_status
 from .base import BaseDownloader
 
@@ -96,49 +95,36 @@ class CobaltDownloader(BaseDownloader):
 
         raise TranscriptError("Cobalt response did not include a download URL")
 
-    def download_audio(
+    def _download_media(
+        self, url: str, temp_dir: Optional[str], verbose: bool, mode: str
+    ) -> str:
+        """Stream Cobalt's audio or video file to disk, leaving nothing behind on failure."""
+        temp_root = temp_dir or tempfile.gettempdir()
+        temp_path = os.path.join(temp_root, f"cobalt_{mode}_{uuid.uuid4().hex}.bin")
+        try:
+            download_url = self._resolve_download_url(url, verbose, mode=mode)
+            with ProgressSpinner(f"Downloading {mode} from Cobalt", verbose):
+                with requests.get(download_url, stream=True, timeout=120) as response:
+                    response.raise_for_status()
+                    with open(temp_path, "wb") as f:
+                        for chunk in response.iter_content(chunk_size=1024 * 256):
+                            if chunk:
+                                f.write(chunk)
+        except Exception as e:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            raise AudioProcessingError(f"Cobalt {mode} download failed: {e}") from e
+        print_status(f"Cobalt {mode} download completed", "SUCCESS", verbose)
+        return temp_path
+
+    def fetch_audio(
         self,
         url: str,
         temp_dir: Optional[str] = None,
         verbose: bool = False,
-        audio_speed: float = 1.0,
         use_proxy: bool = False,
     ) -> str:
-        try:
-            download_url = self._resolve_download_url(url, verbose, mode="audio")
-        except Exception as e:
-            raise AudioProcessingError(f"Cobalt audio download failed: {str(e)}") from e
-        temp_root = temp_dir or tempfile.gettempdir()
-        temp_name = f"cobalt_audio_{uuid.uuid4().hex}"
-        temp_path = os.path.join(temp_root, f"{temp_name}.bin")
-        processed_path = os.path.join(temp_root, f"{temp_name}.mp3")
-
-        spinner = ProgressSpinner("Downloading audio from Cobalt", verbose)
-        try:
-            spinner.start()
-            with requests.get(download_url, stream=True, timeout=120) as response:
-                response.raise_for_status()
-                with open(temp_path, "wb") as f:
-                    for chunk in response.iter_content(chunk_size=1024 * 256):
-                        if chunk:
-                            f.write(chunk)
-            spinner.stop()
-            print_status("Cobalt download completed", "SUCCESS", verbose)
-
-            spinner = ProgressSpinner("Processing audio file", verbose)
-            spinner.start()
-            process_audio_file(temp_path, processed_path, playback_speed=audio_speed)
-            spinner.stop()
-            print_status("Audio processing completed", "SUCCESS", verbose)
-            os.remove(temp_path)
-            return processed_path
-        except Exception as e:
-            spinner.stop()
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
-            if os.path.exists(processed_path):
-                os.remove(processed_path)
-            raise AudioProcessingError(f"Cobalt audio download failed: {str(e)}")
+        return self._download_media(url, temp_dir, verbose, "audio")
 
     def download_video(
         self,
@@ -147,28 +133,4 @@ class CobaltDownloader(BaseDownloader):
         verbose: bool = False,
         use_proxy: bool = False,
     ) -> str:
-        try:
-            download_url = self._resolve_download_url(url, verbose, mode="video")
-        except Exception as e:
-            raise AudioProcessingError(f"Cobalt video download failed: {str(e)}") from e
-        temp_root = temp_dir or tempfile.gettempdir()
-        temp_name = f"cobalt_video_{uuid.uuid4().hex}"
-        temp_path = os.path.join(temp_root, f"{temp_name}.bin")
-
-        spinner = ProgressSpinner("Downloading video from Cobalt", verbose)
-        try:
-            spinner.start()
-            with requests.get(download_url, stream=True, timeout=120) as response:
-                response.raise_for_status()
-                with open(temp_path, "wb") as f:
-                    for chunk in response.iter_content(chunk_size=1024 * 256):
-                        if chunk:
-                            f.write(chunk)
-            spinner.stop()
-            print_status("Cobalt video download completed", "SUCCESS", verbose)
-            return temp_path
-        except Exception as e:
-            spinner.stop()
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
-            raise AudioProcessingError(f"Cobalt video download failed: {str(e)}")
+        return self._download_media(url, temp_dir, verbose, "video")

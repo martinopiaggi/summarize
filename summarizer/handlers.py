@@ -111,6 +111,10 @@ def extract_google_drive_confirm_url(response: requests.Response, file_id: str) 
     return None
 
 
+class AudioConversionError(AudioProcessingError):
+    """Local FFmpeg failure that downloading the source again cannot fix."""
+
+
 def audio_tempo_filter(playback_speed: float) -> str:
     remaining = parse_speed(playback_speed)
     # Keep every atempo stage in FFmpeg's 0.5–2.0 range.
@@ -124,6 +128,11 @@ def audio_tempo_filter(playback_speed: float) -> str:
     if abs(remaining - 1.0) > 1e-9:
         stages.append(f"atempo={remaining:g}")
     return ",".join(stages)
+
+
+def _has_readable_audio(path: str) -> bool:
+    command = ["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-t", "1", "-f", "null", "-"]
+    return subprocess.run(command, capture_output=True).returncode == 0
 
 
 def process_audio_file(
@@ -142,7 +151,12 @@ def process_audio_file(
     try:
         subprocess.run(command, check=True, capture_output=True)
     except subprocess.CalledProcessError as e:
-        raise AudioProcessingError(f"Failed to process audio: {e.stderr.decode() if e.stderr else str(e)}")
+        # Unusable media may be fixed by another download; anything else is a local problem.
+        error_type = AudioConversionError if _has_readable_audio(input_path) else AudioProcessingError
+        detail = e.stderr.decode(errors="replace") if e.stderr else str(e)
+        raise error_type(f"Failed to process audio: {detail}") from e
+    except OSError as e:
+        raise AudioConversionError(f"Could not run FFmpeg: {e}") from e
 
 
 def download_shared_video(

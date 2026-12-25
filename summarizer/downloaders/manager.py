@@ -5,6 +5,7 @@ from typing import Callable, Optional
 
 from ..config import DEFAULT_CONFIG
 from ..exceptions import AudioProcessingError, UnsupportedSourceError
+from ..handlers import AudioConversionError
 from ..progress import print_status
 from .base import BaseDownloader
 from .cobalt import CobaltDownloader
@@ -12,13 +13,23 @@ from .youtube import YouTubeDownloader
 from .ytdlp import YtdlpDownloader
 
 
+def resolve_cobalt_url(configured: Optional[str] = None) -> str:
+    """Prefer an explicit URL over COBALT_BASE_URL.
+
+    The stock localhost URL counts as unset: runtime configs and the starter file
+    always contain it, and inside Compose it must not hide the Cobalt service.
+    """
+    default = DEFAULT_CONFIG["cobalt_base_url"]
+    if configured and configured.rstrip("/") != default:
+        return configured
+    return os.getenv("COBALT_BASE_URL") or default
+
+
 class DownloadManager:
     """Select and run the appropriate downloader for a URL."""
 
     def __init__(self, cobalt_base_url: Optional[str] = None):
-        self.cobalt_base_url = (
-            os.getenv("COBALT_BASE_URL") or cobalt_base_url or DEFAULT_CONFIG["cobalt_base_url"]
-        )
+        self.cobalt_base_url = resolve_cobalt_url(cobalt_base_url)
         self.downloaders = [
             YtdlpDownloader(),
             YouTubeDownloader(),
@@ -67,6 +78,8 @@ class DownloadManager:
                 print_status(f"Trying {name}", "INFO", verbose)
             try:
                 path = fetch(downloader)
+            except AudioConversionError:
+                raise  # the download worked; another backend would hit the same local failure
             except AudioProcessingError as exc:
                 last_error = exc
                 errors.append(f"{name} failed: {str(exc)[:160]}")

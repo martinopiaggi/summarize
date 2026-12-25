@@ -6,7 +6,6 @@ import tempfile
 import uuid
 from typing import Optional
 from ..exceptions import AudioProcessingError
-from ..handlers import process_audio_file
 from ..progress import ProgressSpinner, print_status
 from ..proxy import get_proxies
 from .base import BaseDownloader
@@ -40,48 +39,13 @@ def download_youtube_audio(
     Returns:
         Path to the processed audio file
     """
-    try:
-        import pytubefix as pytube
-    except ImportError:
-        raise AudioProcessingError("pytubefix package not installed")
-
-    spinner = ProgressSpinner("Downloading YouTube audio", verbose)
-    temp_root = temp_dir or tempfile.gettempdir()
-    temp_name = f"yt_audio_{uuid.uuid4().hex}"
-    temp_path = os.path.join(temp_root, f"{temp_name}.mp4")
-    processed_path = os.path.join(temp_root, f"{temp_name}.mp3")
-
-    try:
-        spinner.start()
-
-        proxies = get_proxies(use_proxy)
-        if proxies:
-            print_status("Using HTTP proxy for YouTube audio", "INFO", verbose)
-
-        yt = pytube.YouTube(url, proxies=proxies)
-        stream = yt.streams.get_audio_only()
-        stream.download(output_path=temp_root, filename=f"{temp_name}.mp4")
-
-        spinner.stop()
-        print_status("Audio download completed", "SUCCESS", verbose)
-
-        spinner = ProgressSpinner("Processing audio file", verbose)
-        spinner.start()
-
-        process_audio_file(temp_path, processed_path, playback_speed=audio_speed)
-        os.remove(temp_path)
-
-        spinner.stop()
-        print_status("Audio processing completed", "SUCCESS", verbose)
-
-        return processed_path
-    except Exception as e:
-        spinner.stop()
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        if os.path.exists(processed_path):
-            os.remove(processed_path)
-        raise AudioProcessingError(f"Failed to download YouTube audio: {str(e)}")
+    return YouTubeDownloader().download_audio(
+        url,
+        temp_dir=temp_dir,
+        verbose=verbose,
+        audio_speed=audio_speed,
+        use_proxy=use_proxy,
+    )
 
 
 class YouTubeDownloader(BaseDownloader):
@@ -90,21 +54,36 @@ class YouTubeDownloader(BaseDownloader):
     def supports(self, url: str) -> bool:
         return is_youtube_url(url)
 
-    def download_audio(
+    def fetch_audio(
         self,
         url: str,
         temp_dir: Optional[str] = None,
         verbose: bool = False,
-        audio_speed: float = 1.0,
         use_proxy: bool = False,
     ) -> str:
-        return download_youtube_audio(
-            url,
-            verbose=verbose,
-            temp_dir=temp_dir,
-            audio_speed=audio_speed,
-            use_proxy=use_proxy,
-        )
+        try:
+            import pytubefix as pytube
+        except ImportError:
+            raise AudioProcessingError("pytubefix package not installed")
+
+        temp_root = temp_dir or tempfile.gettempdir()
+        temp_name = f"yt_audio_{uuid.uuid4().hex}.mp4"
+        temp_path = os.path.join(temp_root, temp_name)
+        try:
+            with ProgressSpinner("Downloading YouTube audio", verbose):
+                proxies = get_proxies(use_proxy)
+                if proxies:
+                    print_status("Using HTTP proxy for YouTube audio", "INFO", verbose)
+
+                yt = pytube.YouTube(url, proxies=proxies)
+                stream = yt.streams.get_audio_only()
+                stream.download(output_path=temp_root, filename=temp_name)
+        except Exception as e:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            raise AudioProcessingError(f"Failed to download YouTube audio: {e}") from e
+        print_status("Audio download completed", "SUCCESS", verbose)
+        return temp_path
 
     def download_video(
         self,

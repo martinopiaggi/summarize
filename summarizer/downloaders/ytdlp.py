@@ -8,7 +8,6 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 from ..exceptions import AudioProcessingError, TranscriptError
-from ..handlers import process_audio_file
 from ..progress import ProgressSpinner, print_status
 from ..proxy import get_proxy_url, should_proxy_url
 from .base import BaseDownloader
@@ -212,33 +211,28 @@ class YtdlpDownloader(BaseDownloader):
         host = (urlparse(url).hostname or "").lower()
         return any(_host_matches(host, h) for h in YTDLP_PRIMARY_HOSTS)
 
-    def download_audio(
+    def fetch_audio(
         self,
         url: str,
         temp_dir: Optional[str] = None,
         verbose: bool = False,
-        audio_speed: float = 1.0,
         use_proxy: bool = False,
     ) -> str:
         yt_dlp = _load_ytdlp()
         temp_root = temp_dir or tempfile.gettempdir()
         temp_name = f"ytdlp_audio_{uuid.uuid4().hex}"
         temp_template = os.path.join(temp_root, f"{temp_name}.%(ext)s")
-        processed_path = os.path.join(temp_root, f"{temp_name}_processed.mp3")
 
         ydl_opts = _base_ydl_opts(verbose)
         ydl_opts["format"] = "bestaudio/best"
         ydl_opts["outtmpl"] = temp_template
         _apply_common_options(ydl_opts, url, use_proxy, verbose)
 
-        spinner = ProgressSpinner("Downloading audio with yt-dlp", verbose)
-        produced_files = []
         try:
             print_status("Downloading audio with yt-dlp", "PROCESSING", verbose)
-            spinner.start()
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.extract_info(url, download=True)
-            spinner.stop()
+            with ProgressSpinner("Downloading audio with yt-dlp", verbose):
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.extract_info(url, download=True)
 
             produced_files = _find_produced_files(temp_root, temp_name)
             if not produced_files:
@@ -248,23 +242,12 @@ class YtdlpDownloader(BaseDownloader):
                 (path for path in produced_files if path.endswith(".mp3")),
                 produced_files[0],
             )
-
-            spinner = ProgressSpinner("Processing audio file", verbose)
-            spinner.start()
-            process_audio_file(raw_path, processed_path, playback_speed=audio_speed)
-            spinner.stop()
+            _cleanup(path for path in produced_files if path != raw_path)
             print_status("yt-dlp audio ready", "SUCCESS", verbose)
-
-            _cleanup(path for path in produced_files if path != processed_path)
-            return processed_path
+            return raw_path
         except Exception as e:
-            spinner.stop()
-            _cleanup(
-                produced_files
-                + _find_produced_files(temp_root, temp_name)
-                + [processed_path]
-            )
-            raise AudioProcessingError(f"yt-dlp download failed: {str(e)}")
+            _cleanup(_find_produced_files(temp_root, temp_name))
+            raise AudioProcessingError(f"yt-dlp download failed: {e}") from e
 
     def download_video(
         self,
