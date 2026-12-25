@@ -122,10 +122,11 @@ Each of those tools may depend on **pydantic**. When one package upgrades `pydan
     | Data | Default in Docker Compose |
     |------|---------------------------|
     | GUI summaries | Yes — `keep-history: true` (or `SUMMARIZER_KEEP_HISTORY`) |
-    | CLI summaries | Yes — always saved to `output-dir` |
+    | CLI summaries | Yes — saved to `output-dir` unless you pass `--no-save` |
     | Transcript cache | Yes — `cache-transcript-persist: true` under `summaries/.cache/` |
+    | Analysis checkpoints | No — enable `cache-results-persist` separately |
 
-    Files land in `./summaries/` via the bind mount. The CLI and GUI both read the same local `summarizer.yaml`.
+    Files land in `./summaries/` via the bind mount. The CLI and GUI read the same local `summarizer.yaml`, but [cache entries](../features/caching) are scoped separately and expire after 30 minutes by default.
 
     **Compose variants**
 

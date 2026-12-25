@@ -1,24 +1,27 @@
 # Retry Behavior
 
-The API layer automatically retries on transient failures:
+## Automatic retries
 
-- **Rate limits** — 3 attempts with backoff
-- **Timeouts** — 3 attempts
-- **Authentication errors** — Fail immediately
-- **Bad requests** — Fail immediately
+Summary requests get **up to three attempts total**, waiting one second before the second attempt and two before the third. Only the following failures qualify:
 
-```mermaid
-stateDiagram-v2
-  [*] --> Request: attempt 1 of 3
-  Request --> Done: 200 OK
-  Request --> Failed: auth or bad request
-  Request --> Backoff: rate limit, timeout, or other error
-  Backoff --> Request: wait 1s, then 2s
-  Backoff --> Failed: attempts exhausted
-  Backoff --> Empty: unexpected error exhausted
-  Done --> [*]: chunk summary
-  Failed --> [*]: APIError
-  Empty --> [*]: drop the chunk
-```
+| Transport | Retried failures |
+| --- | --- |
+| Chat Completions (text and video) | HTTP 429, 500, 502, 503, 529; non-TLS connection failures before sending |
+| Direct OpenAI Responses (text and video) | HTTP 429, 500, 502, 503; non-TLS connection failures before sending |
+| LiteLLM (text) | Rate limits and HTTP 429, 502, 503, 529. LiteLLM can report lost connections as 500, so 500 isn't retried. |
 
-> **Tip:** Use `--verbose` to see the retry attempts in real time.
+A permanent rejection such as an invalid key or exhausted quota stops new requests for queued sections of that job. Already-sent requests may still finish. A bad request, malformed success response or truncated answer isn't retried automatically.
+
+**Timeouts are not retried automatically.** A lost response, HTTP 408 or 504 can mean the provider already processed and billed the request. With result caching enabled, Summarize records uncertain outcomes separately from successful answers. A normal rerun skips the matching request while that marker exists. Check the provider before choosing **Generate again** (`--regenerate`): this deliberately repeats analysis for the whole source, not just the gap.
+
+Refreshing, clearing the cache, expiry or eviction can remove this protection. To keep it across CLI processes, enable [disk checkpoints](../features/caching#between-cli-invocations) before the first run.
+
+OpenAI video retries reuse the same upload. A failed Files upload isn't automatically repeated. If OpenAI explicitly rejects a previously cached ID as `file_not_found`, Summarize re-uploads just that segment once. See [OpenAI upload retention](../features/visual-mode#openai-upload-retention).
+
+## Partial results
+
+If any usable text remains, the summary keeps it in source order and marks failed, truncated or skipped sections with `[Incomplete: …]`. Intentional empty sections from **Concise Tweets** are omitted. If nothing usable remains after a failure, the job fails.
+
+- **CLI:** The partial output is still written, but the exit status is nonzero.
+- **HTTP:** Check `incomplete` even when `success` is `true`. Batches also report `incomplete_count`.
+- **Streamlit:** A warning appears with the result. **Run** reuses matching successful sections and retries eligible gaps.

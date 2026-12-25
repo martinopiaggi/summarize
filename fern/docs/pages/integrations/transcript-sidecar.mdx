@@ -31,7 +31,7 @@ Not to be confused with [Cobalt](cobalt), the download fallback that runs next t
 | `fallback` (default) | Run the local pipeline. Ask the sidecar only if it fails. |
 | `first` | Ask the sidecar first. Run the local pipeline only if it fails. |
 
-If both fail, the error lists both reasons; see [Transcript Sidecar Errors](../usage/errors-and-troubleshooting#transcript-sidecar-errors). Sidecar transcripts are cached like any other transcript, so re-summarizing the same video does not call the sidecar again.
+If both fail, the error lists both reasons; see [Transcript Sidecar Errors](../usage/errors-and-troubleshooting#transcript-sidecar-errors). A matching [cached transcript](../features/caching) skips the sidecar call. Changing the sidecar or its order changes the cache key.
 
 ## Every interface
 

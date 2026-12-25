@@ -14,10 +14,10 @@ The bot runs on your machine like the CLI: it uses your `summarizer.yaml`, your 
 The bot runs the same pipeline as the CLI, so get the CLI working first:
 
 - Summarize is [installed](../getting-started/installation) and `summarizer --source "https://www.youtube.com/watch?v=..."` works from a folder with your `summarizer.yaml` and `.env`. Start the bot from that same folder.
-- For **voice messages, audio and video files** (and videos without captions): **ffmpeg** on `PATH`, plus a Groq key for [Cloud Whisper](../features/transcription) in `.env`, under the exact name `groq`:
+- For **voice messages, audio and video files** (and videos without captions): **ffmpeg** on `PATH`, plus a Groq key for [Cloud Whisper](../features/transcription) in `.env`, as `GROQ_API_KEY` (or `groq`):
 
   ```ini
-  groq = gsk_YOUR_KEY
+  GROQ_API_KEY = gsk_YOUR_KEY
   ```
 
   Or set `transcription-method: Local Whisper` to transcribe on your machine. YouTube links with captions need neither.
@@ -61,16 +61,22 @@ The bot runs the same pipeline as the CLI, so get the CLI working first:
 | Text file (`.txt`, `.srt`, `.vtt`, `.md`, `.csv`…) | Text, no transcription |
 | Text of 800+ characters without links | Text |
 
-Each job shows a status message with live progress, deleted when the summary arrives as a reply to your message. Jobs run one at a time; `/status` shows the queue and `/cancel` drops your queued jobs. Files you send are downloaded to a temporary folder only your OS user can read, and deleted when the job ends.
+Each job shows a status message with live progress, deleted when the summary arrives as a reply to your message. Jobs run one at a time; `/status` shows the queue and `/cancel` drops your queued jobs. Text and audio use transcript mode even if visual mode is on. [Cached work](../features/caching) is scoped to the chat. Matching Telegram files can reuse work by file identity; prepared video can remain in private temporary storage until eviction.
 
 Under every summary:
 
 - **Markdown** sends the summary as a `.md` file.
-- **Transcript** sends the cached transcript as a `.txt` file.
-- **Restyle** redoes the summary in another [style](../usage/summary-styles). The transcript is cached, so only the LLM runs again.
+- **Transcript** sends the transcript kept with that result, if available. Visual summaries have no transcript.
+- **Restyle** changes the [style](../usage/summary-styles) but keeps the original mode, model, language and analysis settings, even if chat settings changed. Choosing the same style requests a new answer. API keys are looked up again, not kept with the result.
 - **🖨 Print PDF** sends the summary as a printable PDF (see [Print to PDF](../features/print-to-pdf)). Without the `pdf` extra on the bot's machine, the button answers with the command to install it.
 
-Long summaries are split at block boundaries into several messages. If Telegram rejects a rich message, or your Bot API server predates rich messages, that part is sent as plain text, so a summary is never lost.
+Long summaries are split at block boundaries into several messages. If Telegram rejects a rich message, or your Bot API server predates rich messages, the bot tries plain text instead.
+
+## Recovery
+
+With `keep-history: true`, the bot saves the finished summary **before** sending it. If delivery fails, use **Send again** on the notice or open `/status` to find recent undelivered results. It sends outstanding parts from memory without calling the model. If Telegram didn't confirm a send, check the chat first to avoid duplicates. A failed optional attachment doesn't invalidate the summary; use **Markdown** to request it again.
+
+The buttons depend on the result still being in memory. After a restart, the bot reports interrupted jobs rather than replaying potentially billed requests. Check the chat and saved history before submitting the source again.
 
 ## Commands
 
@@ -80,10 +86,12 @@ Long summaries are split at block boundaries into several messages. If Telegram 
 | `/settings` | everyone | Provider, style, summary and transcript language, visual mode, captions, `.md` attachment for this chat |
 | `/style [name]` | everyone | Pick the style (buttons), or set it directly: `/style fact checker` |
 | `/provider [name]`, `/language [name]` | everyone | Same for the provider and the summary language (`/language Italian`) |
-| `/status`, `/cancel` | everyone | Queue status, drop your queued jobs |
+| `/status`, `/cancel` | everyone | Queue and recent undelivered results, drop your queued jobs |
 | `/id` | everyone | Your user ID and the chat ID |
 | `/config` | admin | Show `summarizer.yaml`, download it (API keys hidden), pick the default provider, style or sidecar |
 | `/set key value` | admin | Change one value, e.g. `/set chunk-size 50000`. `/set` alone lists the keys |
+
+`/s` prefers an explicit link (including `youtu.be/…`), then attached media, then a reply target. In a reply to a video, `/s please` summarizes the video. To summarize short text, send `/s` followed by the text as a standalone message.
 
 **Chat settings** only affect that chat and fall back to `summarizer.yaml` for everything you did not change. **Admin changes** edit `summarizer.yaml` itself, so they also apply to the CLI, HTTP API and Streamlit. Comments in the file are kept.
 
@@ -176,7 +184,7 @@ The server returns paths on its own disk, so the bot must see its data directory
 | Only one of your groups works | `TELEGRAM_ALLOWED_CHATS` is on two lines of `.env`: put all the IDs on one line, separated by commas |
 | The service stopped and does not restart | Exit status 2 means a configuration error (missing or rejected token). Fix `.env`, then restart it |
 | It answers with your ID again | Your ID is not in `TELEGRAM_ALLOWED_USERS`, or the bot was not restarted after editing `.env` |
-| `Groq API key not found` on voice messages or files | Add `groq = ...` to `.env` (see [Before You Start](#before-you-start)), or use Local Whisper |
+| `Cloud Whisper needs a Groq API key` on voice messages or files | Add `GROQ_API_KEY = ...` to `.env` (see [Before You Start](#before-you-start)), or use Local Whisper |
 | `No such file or directory: 'ffmpeg'` | Install ffmpeg (`apt install ffmpeg`, `brew install ffmpeg`, `winget install ffmpeg`) |
 | `No LLM provider is configured` | `summarizer.yaml` is missing or has no providers: run `summarizer --init-config`, or send the file to the bot as admin |
 | `over the 20 MB download limit` | Send a link instead, or see [Files Over 20 MB](#files-over-20-mb) |

@@ -67,7 +67,7 @@ echo "GROQ_API_KEY=your_key_here" > .env
 summarizer --source "https://www.youtube.com/watch?v=arj7oStGLkU"
 ```
 
-The summary is saved to `summaries/watch_YYYYMMDD_HHMMSS.md`.
+The CLI prints a unique filename under `summaries/`. See [Caching](../features/caching) to reuse successful work between runs.
 
 For the HTTP API, printable PDFs, or all extras:
 
@@ -115,8 +115,8 @@ See the [HTTP API guide](../usage/http-api) for endpoint details, request exampl
 
 ## Two Processing Paths
 
-- **Transcript path** (default): downloads audio/video, transcribes with Whisper or captions, caches the complete transcript, optionally applies [JEV prefiltering](../features/jev-prefiltering), then summarizes with an LLM.
-- **Visual path** (`--visual`): sends the video directly to a vision-capable model, skipping transcription. Uses the same prompts, provider config, and `.env` keys as the transcript path. Supports `base64` chunks (default) and `url` passthrough for YouTube.
+- **Transcript path** (default): uses captions or Whisper, caches the complete transcript, optionally applies [JEV prefiltering](../features/jev-prefiltering), then summarizes with an LLM.
+- **Visual path** (`--visual`): sends the video directly to a vision-capable model, skipping transcription. Uses video-specific instructions with `base64` segments, YouTube `url` passthrough or direct OpenAI Files `upload`. The `openai-vision` preset selects **Distill Wisdom**.
 
 See [How It Works](how-it-works) for the full pipeline diagram and [Visual Mode](../features/visual-mode) for provider setup.
 

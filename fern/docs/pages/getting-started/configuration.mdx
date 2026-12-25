@@ -91,6 +91,12 @@ defaults:
   keep-history: false
   cache-transcript: true
   cache-transcript-persist: false
+  cache-media: true
+  cache-results: true
+  cache-results-persist: false
+  cache-ttl-seconds: 1800
+  cache-max-mb: 1024
+  openai-upload-ttl-seconds: 0
   sidecar: none
   sidecar-order: fallback
   use-jev-prefiltering: false
@@ -112,9 +118,9 @@ pdf:  # optional: paper, margins and fonts of printed PDFs
   <Accordion title="Key defaults explained">
     - `output-language`: `auto`, `none`, or a human-readable name like `Italian`, `Spanish`, `German`, `Japanese`.
     - `speed`: Playback speed for audio preprocessing before Whisper and for video in base64 and upload modes. Faster transcription is cheaper on Groq (priced by audio duration) but may reduce accuracy. The API accepts values up to `10.0`; the CLI accepts any positive value.
-    - `cache-transcript: false` disables the transcript cache entirely.
-    - `cache-transcript-persist: true` stores transcripts on disk under `{output-dir}/.cache/transcripts/` (survives restarts).
-    - `keep-history: true` persists GUI summaries to disk for the Streamlit sidebar.
+    - [Caching](../features/caching) reuses transcripts, prepared visual media and successful analysis for up to 30 minutes by default. Disk persistence for transcripts and results is separate and opt-in.
+    - `openai-upload-ttl-seconds: 0` requests immediate deletion after use. A positive value opts into [retention on OpenAI](../features/visual-mode#openai-upload-retention), independent of local caching.
+    - `keep-history: true` saves Streamlit and Telegram summaries to disk independently of the cache.
     - `sidecar: transcriptfetch` fetches transcripts of video URLs from an external service, either as a `fallback` or `first`. See [Transcript Sidecar](../integrations/transcript-sidecar).
     - `use-jev-prefiltering: true` selects transcript passages before summarization. See [JEV Prefiltering](../features/jev-prefiltering).
     - `visual-input-mode: url` sends YouTube URLs directly to supported models. Direct OpenAI uses `upload` with GPT-6.3 Astra instead (see [Visual Mode](../features/visual-mode)).
@@ -130,8 +136,8 @@ pdf:  # optional: paper, margins and fonts of printed PDFs
 ## API Keys (`.env`)
 
 ```ini
-# Required for Cloud Whisper transcription
-groq = gsk_YOUR_KEY
+# Cloud Whisper and Groq summaries (lowercase groq also works)
+GROQ_API_KEY = gsk_YOUR_KEY
 
 # LLM providers (choose one or more)
 OPENAI_API_KEY = sk-proj-YOUR_KEY

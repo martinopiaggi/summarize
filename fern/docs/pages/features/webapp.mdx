@@ -10,15 +10,21 @@ python -m streamlit run app.py
 
 | Type | Examples |
 |------|----------|
-| Video files | `.mp4`, `.mp3`, `.wav`, `.m4a`, `.webm` |
+| Video and audio files | `.mp4`, `.mp3`, `.wav`, `.m4a`, `.webm` |
 | Text files | `.txt`, `.md`, `.vtt`, `.srt`, `.csv`, `.log`, `.rst`, `.html`, `.xml`, `.json` |
 | URLs | YouTube, Instagram, TikTok, Twitter/X, Reddit, Facebook, Google Drive, Dropbox |
 
-Text files bypass audio processing entirely and go straight to summarization.
+Text files go straight to summarization. Audio-only files are transcribed even when **Visual mode** is on. Check the note next to **Run** to see whether the model will receive text or video.
 
 Paste a link in the **URL** tab, or drop a file in the **File** tab, then press **Run**. The File tab also has **Paste from clipboard**, which summarizes pasted text as a `.txt` source, and **Clear**, which drops the current file.
 
 After running a source, switch between **Summary** and **Transcript**. The transcript tab shows the complete cached transcript when available (not the passages selected by JEV). **Download**, **Print PDF**, **Copy to clipboard**, and **Publish** (share on tinypaste) use whichever tab is selected. **Print PDF** lays the tab out as a printable PDF when you click it; it needs the `pdf` extra, which the Docker image includes. See [Print to PDF](print-to-pdf). If no transcript is available for a result, the transcript actions are hidden. Summaries restored from disk do not include their transcripts.
+
+## Running again
+
+- **Run** reuses matching work in this session. After a partial result, check the `[Incomplete: …]` markers and use **Run** to retry eligible gaps. [Uncertain requests](../usage/retry-behavior) are not replayed while their markers remain. Change **Style** first to restyle the same source.
+- Under **Run again**, choose **Generate again** for new answers from available inputs or **Refresh source** to start from the source again.
+- **Settings → Clear saved work** clears this session's [cache](caching), not history. The File tab's **Clear** only removes the selected file.
 
 ## Job Lifecycle
 
@@ -52,7 +58,7 @@ stateDiagram-v2
 - **Transcription** — Cloud Whisper or Local Whisper
 - **Whisper model** — Only used with Local Whisper
 - **Speed** — Playback speed for audio preprocessing or visual-mode video (reduces transcription cost, may reduce accuracy)
-- **Visual mode** — Toggle video-direct mode
+- **Visual mode** — Send video directly. With direct OpenAI, **Keep uploaded video on OpenAI** opts into one hour of retention unless configured otherwise. Turning it off or clearing saved work won't delete previously retained files. See [OpenAI upload retention](visual-mode#openai-upload-retention).
 - **Transcript sidecar** and **Sidecar order** — An external service that fetches the transcript of a video URL, used as a fallback or first. **Sidecar order** is disabled while the sidecar is **None**. See [Transcript Sidecar](../integrations/transcript-sidecar).
 
 Unlike the other controls, the two sidecar choices are saved to `summarizer.yaml` as soon as you change them. They survive reconnects and become the default for the CLI and HTTP API too. Without a `summarizer.yaml`, they last for the session only.
@@ -61,7 +67,7 @@ Unlike the other controls, the two sidecar choices are saved to `summarizer.yaml
 
 ## History
 
-The sidebar keeps the last 10 summaries. By default, history is **in-memory only** and is lost on page refresh.
+The sidebar shows the last 10 summaries. Closing a history item returns to the current result. Saved history retains the full source, original date, style, model and mode, even when the sidebar label is shortened. By default, history is **in-memory only** and is lost on page refresh.
 
 Persist summaries to disk so they survive refreshes and container restarts:
 
@@ -73,7 +79,7 @@ defaults:
 
 Or set `SUMMARIZER_KEEP_HISTORY=true` when the YAML key is omitted (Docker Compose does this by default).
 
-Docker deployments copy `summarizer.docker.yaml`, which enables `keep-history` out of the box. Summaries are written to `./summaries/` when using the default bind mount.
+Docker deployments copy `summarizer.docker.yaml`, which enables `keep-history` out of the box. Summaries are written to `./summaries/` when using the default bind mount. Unlike the per-session cache, disk history is shared by sessions reading the same output directory.
 
 ## Mermaid Diagrams
 

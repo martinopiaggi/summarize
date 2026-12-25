@@ -1,91 +1,54 @@
 # Caching
 
-The summarizer keeps a **transcript cache** so you can re-process the same video with different styles, providers, or languages without waiting for transcription again.
+If the third of three video segments fails with HTTP 503, run the same source with the same settings to retry it. While the first two answers are cached, Summarize skips those model calls and uploads. You don't need to keep video on OpenAI to resume a partial summary.
 
-## How It Works
+## Choose what to repeat
 
-When you run the CLI or webapp:
+| Goal | CLI | Streamlit | What runs again |
+| --- | --- | --- | --- |
+| Resume or reopen | Run unchanged | **Run** | Reuse matching sections. Retry missing work unless the outcome is uncertain. |
+| Restyle | Change `--prompt-type` | Change **Style**, then **Run** | New analysis unless that style is already cached. Matching transcripts, JEV scores and prepared video can be reused. |
+| Get a fresh answer | `--regenerate` | **Run again → Generate again** | Generate new answers from available inputs. |
+| Fetch changed content at the same URL | `--refresh` | **Run again → Refresh source** | Bypass matching caches, including reusable upload IDs, and store fresh work. |
+| Forget local work | `--clear-cache` | **Settings → Clear saved work** | Clear the CLI or session cache, not saved summaries or history. |
 
-1. A **cache key** is built from the parameters that affect transcription output
-2. If a matching transcript exists in memory (or on disk when persistence is enabled), it is returned instantly
-3. On a cache miss, the transcript is fetched normally and stored for later reuse
+The [HTTP API](../usage/http-api) accepts `regenerate` and `refresh`. [Telegram](../integrations/telegram) has **Restyle** and can **Send again** without generating a new answer.
 
-Cache hits are reported in verbose mode:
+**After a timeout**, an uncertain request may already have been billed. While its checkpoint exists, a normal run will not replay it. Check the provider before choosing **Generate again** or `--regenerate`, which requests new answers for the whole source. See [Retry Behavior](../usage/retry-behavior).
 
-```
-[+] Transcript cache hit (memory, a3f7b2d8e1c4) — skipping transcription
-[+] Transcript cache hit (disk, a3f7b2d8e1c4) — skipping transcription
-```
+## Between CLI invocations
 
-```mermaid
-flowchart TD
-  key[key from source, language, method, model, speed, captions] --> on{cache on?}
-  on -->|no| fetch[download and transcribe] --> hit([return transcript])
-  on -->|yes| mem{memory hit?}
-  mem -->|yes| hit
-  mem -->|no| disk{disk file?}
-  disk -->|yes| load[load into memory] --> hit
-  disk -->|no| miss[download and transcribe]
-  miss --> save[store in memory, and on disk if persist]
-  save --> hit
-```
-
-## Cache Key
-
-The key is a **SHA-256 hash** of these parameters joined together:
-
-| Parameter | Default |
-|-----------|---------|
-| `source_url_or_path` | — |
-| `language` | `auto` |
-| `transcription_method` | `Cloud Whisper` |
-| `whisper_model` | `tiny` |
-| `speed` | `1.0` |
-| `use_youtube_captions` | `true` |
-
-Changing **any** of these values produces a different key and triggers a fresh transcription. Changing the summary style, provider, output language, or JEV include/exclude rules does **not** affect the key, so those re-runs are instant.
-
-The [transcript sidecar](../integrations/transcript-sidecar) settings are not part of the key either. A cached transcript is reused whichever path produced it, so a video fetched through the sidecar is not fetched, or billed, again.
-
-## In-Memory Cache (Default)
-
-By default, transcripts are cached in **process memory** only. Restarting the CLI or Streamlit server clears the in-memory cache.
-
-## Disk Persistence (Docker / Long-Running Deployments)
-
-Enable on-disk caching so transcripts survive container restarts:
+By default, reuse lasts only within the running process. **Each CLI invocation starts a new process.** To resume across commands, enable disk checkpoints in `summarizer.yaml`:
 
 ```yaml
 defaults:
   cache-transcript-persist: true
-  output-dir: summaries
+  cache-results-persist: true
 ```
 
-Cached files are stored under `{output-dir}/.cache/transcripts/`.
+The first setting saves full transcripts under `{output-dir}/.cache/transcripts/`; the second saves successful analysis text and uncertain-request markers under `{output-dir}/.cache/results/`. Text runs need the transcript to reconstruct chunks before looking up answers. Even with saved answers, a new process may need to download and prepare video to identify matching segments. Neither setting persists media, JEV scores or provider file IDs across processes.
 
-Or set environment variables (used when the YAML key is omitted):
+Treat these directories as private: they contain readable text. `--no-save` suppresses the final output file, not cache writes. `keep-history` controls saved summaries separately. Docker's starter enables transcript persistence and history, but not result persistence. `SUMMARIZER_CACHE_PERSIST=true` enables transcript persistence when the YAML setting is omitted. Setting `cache-transcript-dir` or `SUMMARIZER_CACHE_DIR` selects a disk transcript cache directly.
 
-| Variable | Effect |
-|----------|--------|
-| `SUMMARIZER_CACHE_PERSIST=true` | Enable disk persistence |
-| `SUMMARIZER_CACHE_DIR` | Custom cache directory (optional) |
+## Local limits and matching
 
-Docker Compose sets `SUMMARIZER_CACHE_PERSIST=true` by default. The image ships with `cache-transcript-persist: true` in `summarizer.docker.yaml`.
+| YAML key under `defaults` | Default | Controls |
+| --- | --- | --- |
+| `cache-transcript` | `true` | Full transcripts, including text files, before JEV filtering |
+| `cache-media` | `true` | Visual downloads and prepared segments in private temporary storage |
+| `cache-results` | `true` | Successful JEV scores, section answers and uncertain-request markers |
+| `cache-transcript-persist` | `false` | Disk copies of transcripts |
+| `cache-results-persist` | `false` | Disk checkpoints for section answers and uncertain-request markers |
+| `cache-ttl-seconds` | `1800` | Reuse window for local entries, including disk checkpoints |
+| `cache-max-mb` | `1024` | Size budget applied separately to local caches, not a total disk or RAM limit |
 
-## Disabling the Cache
+Entries may be evicted early. Expiry prevents reuse; it isn't a guarantee of immediate disk erasure. To disable local reuse, set `cache-transcript`, `cache-media` and `cache-results` to `false`. `--no-config` skips YAML, not the built-in cache defaults.
 
-Set `cache-transcript: false` in `summarizer.yaml`:
+- **Source:** URLs include their query strings. Local files are checked for changes. Streamlit and HTTP uploads match by content rather than temporary path; Telegram uses stable file identities.
+- **Inputs:** Transcripts depend on language, transcription method, Whisper model, speed, captions, sidecar and sidecar order. Prepared video depends on the source, transport, speed, compression, limits and segment boundaries.
+- **Analysis:** Matching includes the input, prompt, provider, model, output language and token limit. Failed or truncated sections aren't saved as successes. Matching concurrent jobs can share work within one process.
+- **Scope:** Reuse is separate for the local CLI, each Streamlit session, each Telegram chat and each HTTP authorization context. A new Streamlit session won't reuse another session's checkpoints, even on disk. HTTP callers sharing credentials can share cached work.
 
-```yaml
-defaults:
-  cache-transcript: false
-```
+## OpenAI upload retention
 
-Or pass `--no-config` and the cache is bypassed entirely.
-
-## Important Notes
-
-- In-memory entries are always used first; disk is checked on a miss.
-- The cache does not apply to **visual mode** (`--visual`), which skips transcription entirely.
-- JEV prefiltering runs after a cache read or write and never stores its selected text in the transcript cache. See [JEV Prefiltering](jev-prefiltering).
-- The cache applies to **TXT files** too, since they bypass audio processing and are treated as pre-existing transcripts.
+Local caching does **not** keep files on OpenAI. By default Summarize requests deletion immediately after each segment, so restyling may require another upload. A separate [OpenAI upload setting](visual-mode#openai-upload-retention) opts into server-side expiry. Clearing local work forgets file IDs; it does not delete opted-in uploads from OpenAI.

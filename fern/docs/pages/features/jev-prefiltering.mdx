@@ -78,9 +78,11 @@ HTTP JSON, upload, and batch requests accept `use_jev_prefiltering`, `jev_provid
 - Default retention ceiling: about 35% of each original chunk
 - Any summary chunk size: JEV splits oversized scoring work into bounded requests without changing your summary chunk size
 - Scoring provider: existing OpenRouter or TypeSafe provider
-- One or more scoring requests per eligible chunk, depending on its size
+- One or more scoring requests per uncached eligible chunk, depending on its size
 
 `jev-keep-ratio` is a ceiling, not a quota. Irrelevant text is not added to fill unused space. Set `jev-keep-ratio: 1.0` to keep every qualifying passage.
+
+Successful scores are [cached](caching) in process memory by scorer and exact input, not output style. Restyling can reuse them. Failed scoring and fallback text are not cached as scores.
 
 If nothing matches, the summary model is not called. When enabled, JEV scores every non-empty text chunk, including single-unit chunks, regardless of its configured summary chunk size.
 

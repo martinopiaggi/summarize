@@ -10,10 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The `openai-vision` preset enables visual mode and defaults to **Distill Wisdom** in the example, Docker and `--init-config` configurations.
-- Direct OpenAI support for `gpt-6.3-astra`. Transcript summaries use Responses. Visual mode uploads MP4 segments to Files, uses `video_read` in Responses and requests deletion after each segment.
+- Direct OpenAI support for `gpt-6.3-astra`. Transcript summaries use Responses. Visual mode uploads MP4 segments to Files, uses `video_read` in Responses and requests deletion after each segment by default. `openai-upload-ttl-seconds` opts into expiring uploads; reusable IDs stay in process memory only.
+- [Scoped reuse](https://summarize.martino.im/features/caching) for transcripts, prepared video, JEV scores and successful analysis sections, with age and size limits, shared work for simultaneous requests and optional disk checkpoints for transcripts and results.
+- Resume partial summaries with a normal run. CLI, Streamlit and HTTP support regeneration and source refresh. CLI and Streamlit can also clear local work. Partial outputs mark gaps with `[Incomplete: …]`; HTTP reports `incomplete` and batch `incomplete_count`.
+- Telegram saves history before delivery when enabled, offers **Send again** via `/status` without new model calls, and reports interrupted jobs instead of replaying them.
+
+### Changed
+
+- Chat Completions, direct OpenAI Responses and LiteLLM limit automatic retries to selected transient failures. Cached uncertainty markers prevent normal reruns from replaying potentially billed generations. Provider-wide rejections stop queued requests.
+- `--no-save` writes results to stdout and progress to stderr. Failed or incomplete CLI batches exit nonzero. `--no-visual` and `--no-use-proxy` override configured defaults.
+- Installed packages ship the full starter configuration. PyPI and image publication require tests and a wheel smoke test. Image builds skip docs-only pushes to `main` and cache dependency layers.
 
 ### Fixed
 
+- Visual processing checks segment durations and transport sizes before inference, accounts for base64 expansion, and labels sped-up video in source time. Visual prompts use scenes and on-screen evidence even for silent clips.
+- Repeated uploads no longer miss solely because of temporary paths, and changed local files invalidate cached inputs. Shorts and live links can use YouTube captions. Cloud Whisper accepts `GROQ_API_KEY` or `groq` and checks prerequisites before download. Local Whisper reuses a loaded model.
+- Long paragraphs respect the text chunk limit. YouTube timestamps, quoted text, Perplexity Mermaid fences and Raycast Markdown survive formatting and export.
+- Telegram restyles preserve the original settings and transcript association. Commands prioritize links, attachments and replies over incidental text. Streamlit keeps run controls, style choices, current results and history in sync.
+- Fixed `--config PATH`, output filename collisions, repeated API batch config reads and provider discovery for hyphenated keys. Non-default Cobalt URLs take precedence over the environment, and conversion errors no longer restart downloads.
 - The HTTP config endpoint redacts `api-key` and `api_key` in both provider settings and defaults. YAML parse errors report the location without quoting configuration values.
 
 ## [0.8.0] - 2026-12-20

@@ -30,8 +30,8 @@ The tool uses the default provider from `summarizer.yaml`. No extra flags needed
 The CLI prints the saved filename. Read it from `summaries/`:
 
 ```
-[+] Saved watch_20260207_234533.md
-# Read: summaries/watch_20260207_234533.md
+[+] Saved watch_1a2b3c4d_20260207_234533.md
+# Read: summaries/watch_1a2b3c4d_20260207_234533.md
 ```
 
 **Step 3 — Show the result to the user.**
@@ -96,7 +96,7 @@ python -m summarizer [OPTIONS]
 | `--output-dir` | Directory to save summaries | `summaries` |
 | `--output-format` | `markdown`, `json`, `html`, or `pdf` (printable PDF, needs the `pdf` extra) | `markdown` |
 | `--no-save` | Print to stdout only, don't save file | `False` |
-| `--visual` | Send video directly to a video-capable model (skips transcription) | `False` |
+| `--visual` / `--no-visual` | Send video directly to a video-capable model or use a transcript | From YAML |
 | `--verbose`, `-v` | Detailed progress output | `False` |
 
 ### Config Options
@@ -160,7 +160,7 @@ python -m summarizer --source "URL1" "URL2" "URL3" --provider gemini
 # Printable PDF, straight away or from a summary saved earlier (needs the pdf extra).
 # Paper, margins and fonts come from the pdf: block of summarizer.yaml.
 python -m summarizer --source "URL" --output-format pdf
-python -m summarizer pdf summaries/watch_20260207_234533.md
+python -m summarizer pdf summaries/watch_1a2b3c4d_20260207_234533.md
 
 # Optional transcript sidecar (requires TRANSCRIPTFETCH_API_KEY in .env)
 python -m summarizer --sidecar transcriptfetch --source "URL"
@@ -187,9 +187,9 @@ For comprehensive analysis, chain multiple styles on the same video:
 
 ## Warnings
 
-- **Windows + `--no-save`**: Do NOT use `--no-save` on Windows — Unicode output crashes stdout. Always let the tool save to file, then read it.
+- **Check the exit status**: partial or failed runs exit nonzero. Report `[Incomplete: …]` gaps and avoid replaying a timed-out generation automatically. With `--no-save`, results go to stdout and progress to stderr.
 - **Social media**: TikTok, Instagram, Twitter/X, Reddit, and Facebook are handled by **yt-dlp** by default. Cobalt is only used as a fallback if yt-dlp fails or does not support the URL.
 - **Transcript sidecar**: Optional and off by default. `--sidecar transcriptfetch` needs `TRANSCRIPTFETCH_API_KEY` in `.env`. Video URLs are sent to it as-is, including signed or intranet links; local files and Drive/Dropbox links always stay on your machine.
-- **Transcription fallback**: If YouTube captions are unavailable, the tool tries the sidecar when enabled, then falls back to audio download + Whisper transcription.
+- **Transcription fallback**: If YouTube captions are unavailable, the local pipeline uses audio download + Whisper. An enabled sidecar runs before or after the local pipeline according to `--sidecar-order`.
 - **Cloud Whisper**: Requires a Groq API key (free tier available).
 - Use `--verbose` for detailed progress and debugging.

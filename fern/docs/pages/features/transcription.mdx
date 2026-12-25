@@ -4,7 +4,7 @@
 
 > **Tip:** Cloud Whisper uses the Groq API, which offers a generous free tier. A 10-minute video typically costs well under a cent.
 
-Uses Groq Cloud Whisper API for fast transcription with Whisper. Requires a Groq API key in `.env`.
+Set `GROQ_API_KEY` (or `groq`) in `.env`. Summarize checks for a [cached transcript](caching) and eligible YouTube captions first, including on Shorts and live links. If Whisper is needed, it checks prerequisites before downloading audio. A configured [sidecar](../integrations/transcript-sidecar) can still provide the transcript if the local path fails.
 
 ```bash
 python -m summarizer --source "URL"
@@ -27,7 +27,7 @@ pip install torch torchvision torchaudio --index-url https://download.pytorch.or
 python -m summarizer --source "URL" --force-download --transcription "Local Whisper" --whisper-model "small"
 ```
 
-If you only need CPU transcription with Whisper, `pip install -e .[whisper]` is enough. GPU detection is automatic when PyTorch can see a CUDA device.
+If you only need CPU transcription with Whisper, `pip install -e .[whisper]` is enough. GPU detection is automatic when PyTorch can see a CUDA device. A running process keeps one loaded Whisper model and serializes local transcription. Changing model size or device replaces the loaded model.
 
 ### Model Sizes
 

@@ -2,7 +2,8 @@
 
 ## Common Fixes
 
-- **yt-dlp / platform errors:** ensure Cobalt is running (`docker compose` includes it) or set `COBALT_BASE_URL` in `.env` or `summarizer.yaml`
+- **yt-dlp / platform errors:** ensure Cobalt is running (`docker compose` includes it) or set `COBALT_BASE_URL` in `.env` or `cobalt-base-url` in `summarizer.yaml`
+- **`[Incomplete: …]` in the summary:** check the reason at each gap. A normal rerun can reuse successful sections. Check the provider before retrying timeouts; see [Retry Behavior](retry-behavior).
 - **Missing API key:** add the provider key to `.env` (see `summarizer.example.yaml` for provider names)
 - **No config file:** run `summarizer --init-config` or pass `--base-url` and `--model` with `--no-config`
 - **Removed `audio-speed` key:** use `speed` in YAML, `--speed` on the CLI, or `speed` in API requests instead
@@ -60,7 +61,9 @@ See [Installation](../getting-started/installation) for the full install method 
 | Exception | When It Happens |
 |-----------|-----------------|
 | `APIKeyError` | Missing or invalid API key |
-| `APIError` | LLM request failed after retries |
+| `APIError` | Model request failed or returned an unusable answer |
+| `UncertainRequest` | The provider may already have processed the request. Check before regenerating. |
+| `ProviderRejected` | Provider-wide rejection, such as a bad key or exhausted quota |
 | `ConfigurationError` | Invalid `summarizer.yaml` or missing required fields (including removed keys such as `audio-speed`) |
 | `TranscriptError` | Could not extract or transcribe audio |
 | `SourceNotFoundError` | Local file or URL is unreachable |

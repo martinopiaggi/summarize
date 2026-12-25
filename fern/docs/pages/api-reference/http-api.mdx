@@ -3,7 +3,7 @@ title: HTTP API
 subtitle: Run the summarizer as a local REST API server
 ---
 
-The Summarize HTTP API exposes all CLI functionality via REST endpoints. It is built with FastAPI and includes auto-generated interactive documentation at `/docs`.
+The Summarize HTTP API exposes summarization and PDF export via REST endpoints. It is built with FastAPI and includes auto-generated interactive documentation at `/docs`.
 
 ## Installation
 
@@ -99,7 +99,7 @@ curl http://localhost:8000/health
 
 ### `GET /providers`
 
-Lists all providers configured in `summarizer.yaml`.
+Lists all providers configured in `summarizer.yaml`. `chunk_size` reflects the provider’s own `chunk-size` or `chunk_size` override, not the global default.
 
 ```bash
 curl http://localhost:8000/providers
@@ -134,7 +134,7 @@ curl http://localhost:8000/prompts
 
 ### `GET /config`
 
-Returns the loaded configuration with provider `api_key` values redacted.
+Returns the loaded configuration with `api_key` and `api-key` redacted in providers and defaults.
 
 ```bash
 curl http://localhost:8000/config
@@ -191,7 +191,9 @@ curl -X POST http://localhost:8000/summarize \
 | `whisper_model` | string | `tiny`, `base`, `small`, `medium`, `large` |
 | `speed` | number | Playback speed for audio preprocessing or visual-mode video (>0, ≤10) |
 | `output_format` | string | `markdown`, `json`, or `html` |
-| `visual` | boolean | Send video directly to a vision model |
+| `visual` | boolean | Send video directly to a vision model. Text and recognized audio-only files use transcript mode. |
+| `regenerate` | boolean | Request new answers, reusing cached inputs (default `false`) |
+| `refresh` | boolean | Bypass cached work for the source and repopulate it (default `false`) |
 | `use_proxy` | boolean | Route through the configured HTTP proxy |
 | `api_key` | string | Override API key |
 | `base_url` | string | Override API base URL |
@@ -203,7 +205,7 @@ curl -X POST http://localhost:8000/summarize \
 
 ### `POST /summarize/upload`
 
-Summarize an uploaded video or text file.
+Summarize an uploaded video, audio or text file. Repeated uploads match by source type and file content, not the temporary path.
 
 ```bash
 curl -X POST http://localhost:8000/summarize/upload \
@@ -221,7 +223,7 @@ Override detection by sending a `type` form field. The upload, single and batch 
 
 ### `POST /summarize/batch`
 
-Summarize multiple sources in a single request. Sources are processed sequentially and results are returned in input order.
+Summarize multiple sources using one configuration snapshot. Sources are processed sequentially and results are returned in input order.
 
 ```bash
 curl -X POST http://localhost:8000/summarize/batch \
@@ -274,6 +276,8 @@ It returns `501` when the server lacks the `pdf` extra, with the install command
 ## Authentication
 
 The API does not implement its own authentication layer. It is designed to run locally or behind a reverse proxy that handles authentication. If you expose it beyond localhost, place it behind a gateway (e.g., Nginx, Traefik, or a cloud API gateway) with token-based or mTLS auth.
+
+[Cache reuse](../features/caching) is separated by the forwarded `Authorization` header and effective provider key. This is not authentication. Callers without a header who share the server’s provider key share a cache. For separate users, have your gateway authenticate requests and forward distinct credentials. The server chooses cache scopes; clients cannot set them or change upload retention.
 
 Provider API keys are read from:
 
@@ -348,11 +352,16 @@ curl http://localhost:8000/config
 
 ## Response Format
 
-All summarize endpoints return a `SummarizeResponse`:
+`/summarize` and `/summarize/upload` return a `SummarizeResponse`. Check **both** `success` and `incomplete`. A partial summary has `success: true`, `incomplete: true` and `[Incomplete: …]` markers in the text. Repeating the request without `regenerate` or `refresh` can reuse successful sections. See [Retry Behavior](../usage/retry-behavior).
+
+`/summarize/batch` returns `results` with both flags per item, `total_count`, `success_count` (including partial results), `incomplete_count` and `overall_processing_time_seconds`.
+
+Example complete response:
 
 ```json
 {
   "success": true,
+  "incomplete": false,
   "source": "https://youtube.com/watch?v=VIDEO_ID",
   "summary": "# Summary for: ...",
   "format": "markdown",
@@ -369,6 +378,7 @@ On failure, `success` is `false` and `error` contains the message:
 ```json
 {
   "success": false,
+  "incomplete": false,
   "source": "https://youtube.com/watch?v=INVALID",
   "summary": "",
   "format": "markdown",
@@ -421,9 +431,9 @@ sequenceDiagram
   API->>Cfg: merge request
   Cfg-->>API: config
   API->>Core: thread pool
-  alt success
+  alt complete or partial
     Core-->>API: summary
-    API-->>Client: 200, success true
+    API-->>Client: 200, success true, incomplete flag
   else error
     Core-->>API: exception
     API-->>Client: 200, success false
@@ -438,7 +448,7 @@ Summarization is long-running and I/O-heavy. The API runs each job in a thread p
 
 | Status | Meaning |
 |--------|---------|
-| `200` | Request processed (check `success` field for business-level failures) |
+| `200` | Request processed (check `success` and `incomplete` for each result) |
 | `413` | Upload exceeds 500 MB |
 | `422` | Request validation failed (bad enum value, out-of-range number, etc.) |
 | `500` | `POST /pdf` could not lay out the document |

@@ -26,4 +26,4 @@ Allows an AI agent to invoke the summarizer CLI as a tool. The agent can:
 - **Never fetch or scrape URLs directly** — Pass the URL to the CLI and let it handle downloading, transcription, and summarization internally.
 - **Always read the output file** from `summaries/` rather than expecting stdout.
 - **Use `--no-config`** only when every parameter is passed explicitly.
-- **Do not use `--no-save` on Windows** — Unicode output crashes stdout.
+- **Check the exit status** — partial summaries mark gaps with `[Incomplete: …]` and exit nonzero. Avoid automatically retrying uncertain requests.

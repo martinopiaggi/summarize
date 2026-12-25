@@ -6,6 +6,6 @@ Pass multiple sources at once:
 python -m summarizer --source "URL1" "URL2" "URL3" --provider gemini
 ```
 
-Each source gets its own output file in `summaries/`.
+Each saved result gets its own file under `summaries/`. A short source hash and a counter for collisions keep even same-second runs distinct. The CLI continues after a source fails and exits nonzero if any result failed or was incomplete. Check the output for `[Incomplete: …]` markers.
 
-> **Tip:** Transcripts are cached in memory by default, so if you re-run the batch with different styles or providers, transcription is skipped for sources already processed.
+To reuse transcripts and successful sections in a **later CLI command**, enable [disk checkpoints](../features/caching#between-cli-invocations) before the first run. In-memory reuse ends when the process exits.

@@ -82,7 +82,7 @@
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--source` | Video URLs, file paths, or text files (multiple allowed) | Required |
+| `--source` | Video URLs, file paths, or text files (multiple allowed) | Required for summarization |
 | `--provider` | Provider name from YAML | `default_provider` |
 | `--base-url` | API endpoint (overrides provider) | From YAML |
 | `--model` | Model identifier (overrides provider) | From YAML |
@@ -103,21 +103,25 @@
 | `--sidecar` | Transcript sidecar for video URLs: `none` or `transcriptfetch` | From YAML (`none`) |
 | `--sidecar-order` | `fallback` (after local transcription fails) or `first` (before it) | From YAML (`fallback`) |
 | `--output-dir` | Output directory | `summaries` |
-| `--no-save` | Print to stdout only, no file output | `False` |
+| `--no-save` | Write the result to stdout instead of a summary file; progress goes to stderr | `False` |
 | `--verbose`, `-v` | Detailed output | `False` |
-| `--visual` | Send video directly to a video-capable model | `False` |
+| `--visual` / `--no-visual` | Send video directly to a video-capable model or use a transcript | From YAML |
+| `--regenerate` | Ask for new answers, reusing matching inputs | `False` |
+| `--refresh` | Bypass cached work for the source and repopulate it | `False` |
+| `--clear-cache` | Clear the local cache; exit unless `--source` is also supplied | `False` |
+| `--openai-upload-ttl-seconds` | Request deletion after use (`0`) or retain uploads on OpenAI for 3600–2592000 seconds | From YAML (`0`) |
 | `--use-jev-prefiltering` / `--no-use-jev-prefiltering` | Enable or disable transcript selection before summarization | From YAML (`false`) |
 | `--jev-provider` | Existing OpenRouter or TypeSafe provider used for scoring | `openrouter` |
 | `--jev-include` | Include only passages about this concept; blank means general relevance | `""` |
 | `--jev-exclude` | Exclude matching passages; exclusions take priority | `""` |
-| `--use-proxy` | Route supported requests through the configured HTTP proxy | From YAML |
-| `--config` | Path to config file | auto-detect |
+| `--use-proxy` / `--no-use-proxy` | Enable or disable the configured HTTP proxy for supported requests | From YAML |
+| `--config` | Path to config file (place before `pdf` for the PDF subcommand) | auto-detect |
 | `--no-config` | Ignore config file, use CLI args only | - |
 | `--init-config` | Generate example `summarizer.yaml` and exit | - |
 
 ## HTTP API Server
 
-Start a local FastAPI server that exposes the same functionality over HTTP:
+Start a local FastAPI server to summarize over HTTP:
 
 ```bash
 python -m summarizer serve
@@ -133,8 +137,6 @@ Interactive docs are available at `http://localhost:8000/docs`. See the [HTTP AP
 
 > **Tip:** Use `--verbose` to see detailed status output during config loading, downloads, transcription with Whisper, and summarization.
 >
-> **Tip:** On Windows, do NOT use `--no-save` — Unicode output crashes stdout. Always let the tool save to file, then read it.
->
 > `--chunk-size` and `--parallel-calls` outside the supported ranges are rejected before any API calls.
 
 ## Telegram Bot
@@ -147,6 +149,17 @@ python -m summarizer telegram --allowed-users 123456789 --config ~/summarize/sum
 ```
 
 Flags (`--token`, `--allowed-users`, `--allowed-chats`, `--admin-users`, `--api-url`, `--max-file-mb`, `--state-file`, `--config`, `--debug`) override the matching `TELEGRAM_*` variables.
+
+## Repeat runs and scripting
+
+Run unchanged to reuse matching sections. Check [uncertain requests](retry-behavior) before forcing new generation. To reuse work across CLI processes, enable [disk checkpoints](../features/caching#between-cli-invocations) before the first run. `--no-config` alone doesn't disable caching. OpenAI upload IDs are [process-only](../features/visual-mode#openai-upload-retention).
+
+```bash
+summarizer --source "URL" --no-save -f json > summary.json
+summarizer --source "URL" --no-save -f pdf > summary.pdf
+```
+
+Use a single source for one JSON document or PDF. With `--no-save`, text is UTF-8; PDF output requires redirection and rejects multiple sources. Check the exit status before consuming the result: a failed or incomplete source makes the command exit nonzero, even if it wrote a partial summary. If PDF rendering fails after generation, the CLI outputs Markdown instead and exits nonzero.
 
 ## Output Formats
 
@@ -189,8 +202,8 @@ python -m summarizer --source "URL" --output-format pdf
 To print summaries saved earlier, without summarizing again:
 
 ```bash
-python -m summarizer pdf summaries/watch_20260101_120000.md            # writes summaries/watch_20260101_120000.pdf
-python -m summarizer pdf summaries/watch_20260101_120000.md -o talk.pdf
+python -m summarizer pdf summaries/watch_1a2b3c4d_20260101_120000.md            # writes summaries/watch_1a2b3c4d_20260101_120000.pdf
+python -m summarizer pdf summaries/watch_1a2b3c4d_20260101_120000.md -o talk.pdf
 ```
 
 See [Print to PDF](../features/print-to-pdf).

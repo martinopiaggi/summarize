@@ -24,40 +24,25 @@ The default transcript path runs in two stages.
 
 ### 1. Acquire the transcript
 
-Cache first, then the local pipeline: the downloader fallback chain, then captions or Whisper. An optional [transcript sidecar](../integrations/transcript-sidecar) can step in when the local pipeline fails.
+Summarize validates settings and style before acquiring input. On a [cache](../features/caching) miss, the local pipeline tries captions before downloading audio. A configured [transcript sidecar](../integrations/transcript-sidecar) can step in if the local pipeline fails.
 
 ```mermaid
-sequenceDiagram
-  actor Caller
-  participant Core as core.main
-  participant Cache as transcript cache
-  participant Handlers as handlers
-  participant DM as DownloadManager
-  participant Trans as transcription
-  participant Side as transcript sidecar
-  Caller->>Core: main(config)
-  Core->>Cache: get_cached_transcript()
-  alt hit
-    Cache-->>Core: transcript
-  else miss
-    Core->>Handlers: _fetch_transcript()
-    Handlers->>DM: download_audio()
-    DM-->>Handlers: temp path
-    Handlers->>Trans: captions or Whisper
-    Trans-->>Handlers: transcript
-    opt sidecar on and local pipeline failed
-      Handlers->>Side: fetch(url)
-      Side-->>Handlers: timestamped segments
-    end
-    Handlers-->>Core: transcript
-    Core->>Cache: put_cached_transcript()
-  end
-  Core-->>Caller: transcript
+flowchart TD
+  cache{cached transcript?} -->|yes| ready([full transcript])
+  cache -->|no| source{source}
+  source -->|text| read[read file] --> save[cache transcript] --> ready
+  source -->|eligible YouTube link| cap{captions available?}
+  cap -->|yes| save
+  cap -->|no| check[check Whisper prerequisites]
+  source -->|other media| check
+  check --> audio[acquire and convert audio] --> transcribe[Whisper] --> save
 ```
 
 With `sidecar-order: first`, the sidecar is asked before the local pipeline, which then runs only if the sidecar fails. Either way the result is cached the same way.
 
 ### 2. Chunk, filter, summarize
+
+Long paragraphs split at a sentence, a word or finally the character limit. A matching cached JEV score or section answer skips its corresponding model request. The diagram shows a cache miss.
 
 ```mermaid
 sequenceDiagram
@@ -89,7 +74,7 @@ The app uses a **fallback downloader chain**:
 2. **YouTube** (`pytubefix`) — fallback if yt-dlp fails
 3. **Cobalt** — fallback for other HTTP video URLs
 
-If a downloader does not support a URL or fails, the next one is tried automatically.
+Unsupported sources and acquisition failures advance to the next downloader. Local conversion errors stop the chain.
 
 ## Key Files
 
@@ -103,8 +88,8 @@ If a downloader does not support a URL or fails, the next one is tried automatic
 
 ## Processing Paths
 
-- **Transcript path** (default): downloads audio/video, transcribes with Whisper or captions, caches the complete transcript, optionally selects passages with JEV, then summarizes with an LLM.
-- **Visual path** (`--visual`): sends the video directly to a vision-capable model, skipping transcription. Uses the same prompts, provider config, and `.env` keys as the transcript path. Supports `base64` chunks (default) and `url` passthrough for YouTube.
+- **Transcript path** (default): uses captions or Whisper, caches the complete transcript, optionally selects passages with JEV, then summarizes with an LLM.
+- **Visual path** (`--visual`): sends the video directly to a vision-capable model, skipping transcription. Uses video-specific instructions with `base64` segments, YouTube `url` passthrough or direct OpenAI Files `upload`. The `openai-vision` preset selects **Distill Wisdom**.
 
 See [Visual Mode](../features/visual-mode) for provider setup and [Transcription](../features/transcription) for Whisper options.
 
@@ -114,7 +99,7 @@ See [Visual Mode](../features/visual-mode) for provider setup and [Transcription
 >
 > **Tip:** If the whole local pipeline is blocked, for example YouTube refusing a cloud server, enable a [transcript sidecar](../integrations/transcript-sidecar).
 >
-> **Tip:** Transcripts are cached in memory by default. Re-summarizing the same source with a different style, provider, or JEV selection skips transcription entirely. Disable with `cache-transcript: false` in `summarizer.yaml`.
+> **Tip:** Repeating a job can reuse successful sections. See [Caching](../features/caching) for disk checkpoints, regeneration and source refresh.
 
 - Cloud Whisper uses **Groq Cloud API** and requires a Groq API key.
 - The Docker image does **not** include Local Whisper and is aimed at lightweight VPS deployment.

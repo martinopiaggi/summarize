@@ -47,7 +47,7 @@ classDiagram
 
 ## Where Cobalt Fits in the Chain
 
-Every download walks the same fallback chain, and Cobalt is the last resort before the app gives up.
+The downloader tries another supported backend if fetching fails. Once a fetch succeeds, a local conversion error (such as missing FFmpeg) stops the download chain.
 
 ```mermaid
 flowchart TD
@@ -55,7 +55,8 @@ flowchart TD
   pick -->|no| more{any left?}
   pick -->|yes| try[download audio or video]
   try -->|ok| done([return temp path])
-  try -->|AudioProcessingError| rec[record the error]
+  try -->|conversion failed| stop([stop and report error])
+  try -->|fetch failed| rec[record the error]
   rec --> more
   more -->|yes| pick
   more -->|errors recorded| ape[AudioProcessingError]
@@ -79,7 +80,7 @@ flowchart TD
 docker compose -f docker-compose.cobalt.yml up -d
 ```
 
-This starts Cobalt on `http://localhost:9000`. The summarize app automatically points to this URL via the `COBALT_BASE_URL` environment variable.
+This starts Cobalt on `http://localhost:9000`, the default for Summarize running on the host.
 
 ### With Proxy
 
@@ -127,10 +128,10 @@ docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d
 
 ## Configuration
 
-The summarize app talks to Cobalt through the `--cobalt-url` flag or the `COBALT_BASE_URL` environment variable:
+A non-default `--cobalt-url` or YAML `cobalt-base-url` takes precedence over `COBALT_BASE_URL`. The stock `http://localhost:9000` is treated as unset so Compose can supply `http://cobalt:9000`:
 
 ```bash
-python -m summarizer --source "URL" --cobalt-url "http://localhost:9000"
+python -m summarizer --source "URL" --cobalt-url "http://localhost:9100"
 ```
 
 In Docker, this is set automatically:
