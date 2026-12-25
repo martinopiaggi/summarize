@@ -1,17 +1,25 @@
 """Transcription functionality for audio and video sources."""
 
+import importlib.util
 import os
 import re
+import sys
+import threading
 from tempfile import TemporaryDirectory
 
-from .config import parse_speed
+from .config import API_PROVIDERS, parse_speed
 from .exceptions import TranscriptError, APIKeyError, SummarizerError
 from .progress import ProgressSpinner, print_status
 from .handlers import prepare_file_audio, shared_link_type
 from .downloaders import DownloadManager, is_youtube_url
 from .proxy import get_youtube_transcript_proxy_config
 from .sidecars import SIDECARS, resolve_sidecar
-from .transcript_cache import get_cached_transcript, put_cached_transcript
+from .transcript_cache import get_or_produce_transcript
+
+# One loaded Whisper model for the whole process. The lock also covers inference:
+# a model is not thread-safe, and parallel jobs would multiply memory use.
+_local_whisper_lock = threading.Lock()
+_local_whisper = None  # ((model_size, device), model)
 
 
 def format_timestamp(seconds: float) -> str:
@@ -22,7 +30,7 @@ def format_timestamp(seconds: float) -> str:
 
 
 def extract_youtube_id(url: str) -> str:
-    regex = r"(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:[^\/\n\s]+\/\S+\/|(?:v|e(?:mbed)?)\/|\S*?[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})"
+    regex = r"(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:[^\/\n\s]+\/\S+\/|(?:v|e(?:mbed)?|shorts|live)\/|\S*?[?&]v=)|youtu\.be\/)([a-zA-Z0-9_-]{11})"
     match = re.search(regex, url)
     if not match:
         raise TranscriptError("Could not extract YouTube video ID from URL")
@@ -108,12 +116,40 @@ def transcribe_audio(
         raise TranscriptError(f"Unknown transcription method: {method}")
 
 
+def _groq_api_key() -> str:
+    names = API_PROVIDERS["groq"]
+    for name in names:
+        api_key = os.getenv(name)
+        if api_key:
+            return api_key
+    raise APIKeyError(
+        f"Cloud Whisper needs a Groq API key: set {' or '.join(names)} in .env"
+    )
+
+
+def _package_available(name: str) -> bool:
+    return sys.modules.get(name) is not None or importlib.util.find_spec(name) is not None
+
+
+def check_whisper_prerequisites(method: str) -> None:
+    """Fail before downloading media that could not be transcribed."""
+    if method == "Cloud Whisper":
+        _groq_api_key()
+        if not _package_available("groq"):
+            raise TranscriptError("Cloud Whisper requires 'groq' package: pip install groq")
+    elif method == "Local Whisper":
+        if not _package_available("whisper"):
+            raise TranscriptError(
+                "Local Whisper requires 'openai-whisper' package: pip install openai-whisper"
+            )
+    else:
+        raise TranscriptError(f"Unknown transcription method: {method}")
+
+
 def _transcribe_cloud_whisper(
     audio_path: str, verbose: bool, language: str = "auto"
 ) -> str:
-    api_key = os.getenv("groq")
-    if not api_key:
-        raise APIKeyError("Groq API key not found in environment (set 'groq' in .env)")
+    api_key = _groq_api_key()
 
     spinner = ProgressSpinner("Transcribing audio with Groq API", verbose)
     try:
@@ -180,72 +216,88 @@ def _transcribe_local_whisper(
         print_status(f"Invalid model '{model_size}', using 'tiny'", "WARNING", verbose)
         model_size = "tiny"
 
+    with _local_whisper_lock:
+        model = _load_local_whisper(whisper, torch, model_size, device, verbose)
+        spinner = ProgressSpinner("Transcribing with local Whisper", verbose)
+        try:
+            spinner.start()
+            transcribe_options = {}
+            if language and language != "auto":
+                transcribe_options["language"] = language
+            result = model.transcribe(audio_path, **transcribe_options)
+        except Exception as e:
+            spinner.stop()
+            _unload_local_whisper()  # e.g. out of memory: start clean next time.
+            raise TranscriptError(f"Whisper transcription failed: {str(e)}")
+        spinner.stop()
+
+    transcript = "".join(
+        f"{format_timestamp(segment['start'])} {segment['text'].strip()}\n"
+        for segment in result["segments"]
+    )
+    print_status("Local transcription completed", "SUCCESS", verbose)
+    return transcript
+
+
+def _load_local_whisper(whisper, torch, model_size: str, device: str, verbose: bool):
+    """Return the shared model, replacing it if needed. The caller holds the lock."""
+    global _local_whisper
+    identity = (model_size, device)
+    if _local_whisper is not None and _local_whisper[0] == identity:
+        print_status(f"Reusing Whisper {model_size} model", "INFO", verbose)
+        return _local_whisper[1]
+
+    if _local_whisper is not None:
+        _unload_local_whisper()  # Free memory before loading the next model.
+        if device == "cuda":
+            torch.cuda.empty_cache()
+
     spinner = ProgressSpinner(f"Loading Whisper {model_size} model", verbose)
     try:
         spinner.start()
         model = whisper.load_model(model_size, device=device)
-        spinner.stop()
-        print_status(f"Whisper {model_size} model loaded on {device.upper()}", "SUCCESS", verbose)
     except Exception as e:
         spinner.stop()
         raise TranscriptError(f"Whisper model loading failed: {str(e)}")
+    spinner.stop()
+    print_status(f"Whisper {model_size} model loaded on {device.upper()}", "SUCCESS", verbose)
+    _local_whisper = (identity, model)
+    return model
 
-    spinner = ProgressSpinner("Transcribing with local Whisper", verbose)
-    try:
-        spinner.start()
-        transcribe_options = {}
-        if language and language != "auto":
-            transcribe_options["language"] = language
-        result = model.transcribe(audio_path, **transcribe_options)
 
-        transcript = ""
-        for segment in result["segments"]:
-            time = format_timestamp(segment["start"])
-            transcript += f"{time} {segment['text'].strip()}\n"
-
-        spinner.stop()
-        print_status("Local transcription completed", "SUCCESS", verbose)
-        return transcript
-
-    except Exception as e:
-        spinner.stop()
-        raise TranscriptError(f"Whisper transcription failed: {str(e)}")
+def _unload_local_whisper() -> None:
+    global _local_whisper
+    _local_whisper = None
 
 
 def get_transcript(config: dict) -> str:
     """Cache-aware transcript retrieval.
 
-    Checks the in-memory cache first (when ``cache_transcript`` is enabled in
-    the config, which is the default).  On a miss the transcript is fetched
-    normally and stored for later reuse.
+    With ``cache_transcript`` (the default), a matching transcript is reused and
+    simultaneous requests for the same one share a single fetch. ``refresh``
+    fetches again and replaces the stored transcript.
     """
+    if not config.get("cache_transcript", True):
+        return _fetch_transcript(config)
+
     verbose = config.get("verbose", False)
-    cache_enabled = config.get("cache_transcript", True)
-
-    if cache_enabled:
-        cached, key, source = get_cached_transcript(config)
-        if cached is not None:
-            short_key = key[:12]
-            location = "disk" if source == "disk" else "memory"
-            print_status(
-                f"Transcript cache hit ({location}, {short_key}) — skipping transcription",
-                "SUCCESS",
-                verbose,
-            )
-            return cached
-
-    transcript = _fetch_transcript(config)
-
-    if cache_enabled and transcript and transcript.strip():
-        key, wrote_to_disk = put_cached_transcript(config, transcript)
-        short_key = key[:12]
-        location = "disk + memory" if wrote_to_disk else "memory"
+    transcript, key, source = get_or_produce_transcript(
+        config, lambda: _fetch_transcript(config)
+    )
+    short_key = key[:12]
+    if source in ("memory", "disk"):
         print_status(
-            f"Transcript cached ({location}, {short_key})",
-            "INFO",
+            f"Transcript cache hit ({source}, {short_key}) — skipping transcription",
+            "SUCCESS",
             verbose,
         )
-
+    elif source == "shared":
+        print_status(
+            f"Transcript shared with a simultaneous request ({short_key})", "SUCCESS", verbose
+        )
+    elif source in ("stored", "stored to disk"):
+        location = "disk + memory" if source == "stored to disk" else "memory"
+        print_status(f"Transcript cached ({location}, {short_key})", "INFO", verbose)
     return transcript
 
 
@@ -344,6 +396,8 @@ def _fetch_local_transcript(config: dict) -> str:
             except TranscriptError as exc:
                 print_status(f"Captions failed: {exc}", "WARNING", verbose)
                 print_status("Falling back to audio transcription", "PROCESSING", verbose)
+
+    check_whisper_prerequisites(transcription_method)
 
     with TemporaryDirectory(prefix="summarizer_") as temp_dir:
         if source_type in ("YouTube Video", "Video URL"):

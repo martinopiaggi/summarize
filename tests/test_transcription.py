@@ -20,7 +20,8 @@ def test_failed_transcription_cleans_job_directory(source_type):
         "type_of_source": source_type, "source_url_or_path": "https://youtu.be/9bZkp7q19f0",
         "transcription_method": "Local Whisper", "language": "it", "whisper_model": "base",
     }
-    with patch("summarizer.transcription.get_youtube_transcript", side_effect=TranscriptError("no captions")) as captions, \
+    with patch("summarizer.transcription.check_whisper_prerequisites"), \
+         patch("summarizer.transcription.get_youtube_transcript", side_effect=TranscriptError("no captions")) as captions, \
          patch("summarizer.transcription.DownloadManager.download_audio", side_effect=download), \
          patch("summarizer.transcription.transcribe_audio", side_effect=TranscriptError("failed")) as transcribe:
         with pytest.raises(TranscriptError, match="failed"):
@@ -52,7 +53,8 @@ class TestFetchTranscriptCaptions:
         assert result == "caption text"
         mock_captions.assert_called_once()
 
-    def test_youtube_captions_skipped_when_speed_set(self):
+    def test_youtube_captions_skipped_when_speed_set(self, monkeypatch):
+        monkeypatch.setenv("GROQ_API_KEY", "test")
         with patch("summarizer.transcription.is_youtube_url", return_value=True), \
              patch("summarizer.transcription.extract_youtube_id") as mock_extract, \
              patch("summarizer.transcription.get_youtube_transcript") as mock_captions, \

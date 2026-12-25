@@ -50,6 +50,7 @@ def _response(content):
 ])
 def test_shared_links_use_one_download_path(kind, url, visual, autodetect, monkeypatch):
     monkeypatch.setenv("PROXY_URL", "http://proxy.test:9000")
+    monkeypatch.setenv("GROQ_API_KEY", "test")
     monkeypatch.delenv("NO_PROXY", raising=False)
     responses = [_response(b"video")]
     if "Google" in kind:

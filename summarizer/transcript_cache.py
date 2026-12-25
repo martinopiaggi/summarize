@@ -1,31 +1,108 @@
-"""Transcript cache with optional on-disk persistence.
+"""Scoped transcript cache with optional on-disk persistence.
 
-Transcripts are keyed by a SHA-256 hash of the config parameters that
-affect transcription output.  Entries live in process memory; when disk
-persistence is enabled they are also stored under the configured cache
-directory (by default ``{output_dir}/.cache/transcripts``).
+Entries are keyed by the source identity plus every setting that affects the
+transcript. ``cache_source_id`` identifies uploads whose temporary path changes
+or disappears; other local files are identified by their content.
+
+Memory entries expire after ``cache_ttl_seconds``. When persistence is enabled,
+transcripts are also stored under the configured cache directory (by default
+``{output_dir}/.cache/transcripts``) and survive restarts. ``cache_max_mb``
+bounds memory and that directory separately, dropping the oldest entries first.
 """
 
 import hashlib
+import json
+import logging
 import os
+import re
+import sys
+import tempfile
+import threading
+import time
+from collections import OrderedDict
+from concurrent.futures import Future
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, NamedTuple, Optional, Tuple
 
-_cache: Dict[str, str] = {}
+from .exceptions import TranscriptError
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_TTL_SECONDS = 1800
+DEFAULT_MAX_MB = 1024
+
+# Files written by this module, including legacy unscoped names and leftovers of
+# interrupted writes. A user-chosen cache directory may hold unrelated files.
+_CACHE_FILE = re.compile(r"[0-9a-f]{64}(-[0-9a-f]{16})?(\..+\.tmp|\.txt)")
+_LEGACY_FILE = re.compile(r"[0-9a-f]{64}\.txt")
 
 
-def _build_cache_key(config: dict) -> str:
-    """Build a deterministic cache key from transcript-relevant config."""
+class _Entry(NamedTuple):
+    transcript: str
+    size: int
+    expires_at: float
+
+
+_lock = threading.Lock()
+_cache: "OrderedDict[str, _Entry]" = OrderedDict()
+_inflight: Dict[str, Future] = {}
+
+
+def _scope(config: dict) -> str:
+    return str(config.get("cache_scope") or "local")
+
+
+def _scope_suffix(scope: str) -> str:
+    return "-" + hashlib.sha256(scope.encode("utf-8")).hexdigest()[:16]
+
+
+def _max_bytes(config: dict) -> int:
+    value = config.get("cache_max_mb")
+    return int(float(DEFAULT_MAX_MB if value is None else value) * 1024 * 1024)
+
+
+def _source_identity(config: dict) -> Optional[list]:
+    """Identify the source, or return None when a local file cannot be verified."""
+    source_id = config.get("cache_source_id")
+    if source_id:
+        return ["id", str(source_id)]
+    source = str(config.get("source_url_or_path") or "")
+    if source.lower().startswith(("http://", "https://")):
+        return ["url", source]
+    if config.get("type_of_source") in ("YouTube Video", "Video URL"):
+        return ["url", source]  # URLs may omit the scheme.
+    try:
+        digest = hashlib.sha256()
+        with open(source, "rb") as file:
+            while block := file.read(1024 * 1024):
+                digest.update(block)
+    except OSError:
+        return None
+    return ["file", digest.hexdigest()]
+
+
+def _cache_key(config: dict, identity: Optional[list]) -> str:
+    scope = _scope(config)
     parts = [
-        config.get("source_url_or_path", ""),
+        scope,
+        identity,
+        config.get("type_of_source"),
         config.get("language", "auto"),
         config.get("transcription_method", "Cloud Whisper"),
         config.get("whisper_model", "tiny"),
         str(config.get("speed", 1.0)),
-        str(config.get("use_youtube_captions", True)),
+        bool(config.get("use_youtube_captions", True)),
+        str(config.get("sidecar") or "none").strip().lower(),
+        str(config.get("sidecar_order") or "fallback").strip().lower(),
     ]
-    raw = "|".join(parts)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(json.dumps(parts, default=str).encode("utf-8")).hexdigest()
+    # The suffix lets one scope be cleared without revealing its name.
+    return digest + _scope_suffix(scope)
+
+
+def _build_cache_key(config: dict) -> str:
+    """Build a deterministic cache key from transcript-relevant config."""
+    return _cache_key(config, _source_identity(config))
 
 
 def _resolve_cache_dir(config: dict) -> Optional[Path]:
@@ -63,25 +140,108 @@ def _disk_cache_path(cache_dir: Path, key: str) -> Path:
     return cache_dir / f"{key}.txt"
 
 
+def _memory_get(key: str) -> Optional[str]:
+    """Return a live memory entry. The caller holds ``_lock``."""
+    entry = _cache.get(key)
+    if entry is None:
+        return None
+    if time.monotonic() >= entry.expires_at:
+        del _cache[key]
+        return None
+    _cache.move_to_end(key)
+    return entry.transcript
+
+
+def _memory_put(config: dict, key: str, transcript: str) -> None:
+    """Store an entry and evict by age, then size. The caller holds ``_lock``."""
+    now = time.monotonic()
+    ttl = config.get("cache_ttl_seconds")
+    ttl = float(DEFAULT_TTL_SECONDS if ttl is None else ttl)
+    _cache[key] = _Entry(transcript, sys.getsizeof(transcript), now + ttl)
+    _cache.move_to_end(key)
+    for old_key in [k for k, entry in _cache.items() if now >= entry.expires_at]:
+        del _cache[old_key]
+    total = sum(entry.size for entry in _cache.values())
+    limit = _max_bytes(config)
+    while _cache and total > limit:
+        total -= _cache.popitem(last=False)[1].size
+
+
+def _disk_get(config: dict, key: str) -> Optional[str]:
+    cache_dir = _resolve_cache_dir(config)
+    if cache_dir is None:
+        return None
+    try:
+        return _disk_cache_path(cache_dir, key).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def _disk_put(config: dict, key: str, transcript: str) -> bool:
+    """Persist atomically. A disk error must not discard a finished transcript."""
+    temporary = None
+    try:
+        cache_dir = _resolve_cache_dir(config)
+        if cache_dir is None:
+            return False
+        descriptor, temporary = tempfile.mkstemp(dir=cache_dir, prefix=f"{key}.", suffix=".tmp")
+        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+            file.write(transcript)
+        path = _disk_cache_path(cache_dir, key)
+        os.replace(temporary, path)
+        temporary = None
+        _evict_disk(cache_dir, _max_bytes(config))
+        return path.exists()
+    except OSError as exc:
+        logger.warning("Could not persist the transcript cache: %s", exc)
+        return False
+    finally:
+        if temporary is not None:
+            Path(temporary).unlink(missing_ok=True)
+
+
+def _evict_disk(cache_dir: Path, limit: int) -> None:
+    files = []
+    for path in cache_dir.iterdir():
+        if _CACHE_FILE.fullmatch(path.name):
+            try:
+                stat = path.stat()
+            except FileNotFoundError:
+                continue  # Another process evicted it.
+            files.append((stat.st_mtime_ns, stat.st_size, path))
+    total = sum(size for _, size, _ in files)
+    for _, size, path in sorted(files):
+        if total <= limit:
+            break
+        path.unlink(missing_ok=True)
+        total -= size
+
+
 def get_cached_transcript(config: dict) -> Tuple[Optional[str], str, str]:
-    """Look up a cached transcript.
+    """Look up a cached transcript, regardless of ``refresh``.
+
+    Callers that skip work on a hit must check ``refresh`` themselves; callers
+    that display the transcript of a finished job need the refreshed entry.
 
     Returns:
-        (transcript_or_None, cache_key_hex, cache_source)
+        (transcript_or_None, cache_key, cache_source)
         where cache_source is ``"memory"``, ``"disk"``, or ``"miss"``.
     """
-    key = _build_cache_key(config)
+    identity = _source_identity(config)
+    key = _cache_key(config, identity)
+    if identity is None:
+        return None, key, "miss"
 
-    if key in _cache:
-        return _cache[key], key, "memory"
+    with _lock:
+        transcript = _memory_get(key)
+    if transcript is not None:
+        return transcript, key, "memory"
 
-    cache_dir = _resolve_cache_dir(config)
-    if cache_dir is not None:
-        disk_path = _disk_cache_path(cache_dir, key)
-        if disk_path.exists():
-            transcript = disk_path.read_text(encoding="utf-8")
-            _cache[key] = transcript
-            return transcript, key, "disk"
+    transcript = _disk_get(config, key)
+    if transcript is not None:
+        with _lock:
+            _memory_put(config, key, transcript)
+        return transcript, key, "disk"
 
     return None, key, "miss"
 
@@ -90,28 +250,113 @@ def put_cached_transcript(config: dict, transcript: str) -> Tuple[str, bool]:
     """Store a transcript in the cache.
 
     Returns:
-        (cache_key_hex, wrote_to_disk)
+        (cache_key, wrote_to_disk)
     """
-    key = _build_cache_key(config)
-    _cache[key] = transcript
+    identity = _source_identity(config)
+    key = _cache_key(config, identity)
+    if identity is None:
+        return key, False
+    with _lock:
+        _memory_put(config, key, transcript)
+    return key, _disk_put(config, key, transcript)
 
+
+def get_or_produce_transcript(
+    config: dict, produce: Callable[[], str]
+) -> Tuple[str, str, str]:
+    """Return a cached transcript or run ``produce`` once per key.
+
+    Concurrent callers for the same key wait for the first one and share its
+    result or error. ``refresh`` skips stored entries and replaces them.
+
+    Returns:
+        (transcript, cache_key, cache_source) where cache_source is ``"memory"``,
+        ``"disk"``, ``"shared"`` (another caller produced it), ``"stored"``,
+        ``"stored to disk"`` or ``"uncached"``.
+    """
+    identity = _source_identity(config)
+    key = _cache_key(config, identity)
+    if identity is None:
+        return produce(), key, "uncached"
+
+    refresh = bool(config.get("refresh"))
+    with _lock:
+        cached = None if refresh else _memory_get(key)
+        if cached is not None:
+            return cached, key, "memory"
+        future = _inflight.get(key)
+        is_producer = future is None
+        if is_producer:
+            future = _inflight[key] = Future()
+
+    if not is_producer:
+        return future.result(), key, "shared"
+
+    try:
+        transcript = None if refresh else _disk_get(config, key)
+        source = "disk"
+        if transcript is None:
+            transcript = produce()
+            source = "uncached"
+        # A local file replaced while it was read must not be stored under its old digest.
+        storable = bool(transcript and transcript.strip()) and (
+            source == "disk" or _build_cache_key(config) == key
+        )
+        with _lock:
+            # Clearing the cache drops the in-flight entry, so a late result is not stored.
+            storable = storable and _inflight.get(key) is future
+            if storable:
+                _memory_put(config, key, transcript)
+        if storable and source != "disk":
+            source = "stored to disk" if _disk_put(config, key, transcript) else "stored"
+    except BaseException as exc:
+        _release(key, future)
+        # Interrupting one caller must not interrupt the others.
+        future.set_exception(
+            exc if isinstance(exc, Exception)
+            else TranscriptError("The shared transcription was interrupted; try again")
+        )
+        raise
+    _release(key, future)
+    future.set_result(transcript)
+    return transcript, key, source
+
+
+def _release(key: str, future: Future) -> None:
+    with _lock:
+        if _inflight.get(key) is future:
+            del _inflight[key]
+
+
+def clear_cache(scope: Optional[str] = None) -> None:
+    """Drop in-memory transcripts for one scope, or for all scopes."""
+    suffix = "" if scope is None else _scope_suffix(scope)
+    with _lock:
+        for entries in (_cache, _inflight):
+            for key in [key for key in entries if key.endswith(suffix)]:
+                del entries[key]
+
+
+def clear_disk_cache(config: dict) -> None:
+    """Delete persisted transcripts for the config's scope, if persistence is enabled."""
     cache_dir = _resolve_cache_dir(config)
-    wrote_to_disk = False
-    if cache_dir is not None:
-        _disk_cache_path(cache_dir, key).write_text(transcript, encoding="utf-8")
-        wrote_to_disk = True
-
-    return key, wrote_to_disk
-
-
-def clear_cache() -> None:
-    """Drop all in-memory cached transcripts."""
-    _cache.clear()
+    if cache_dir is None:
+        return
+    scope = _scope(config)
+    suffix = _scope_suffix(scope)
+    for path in cache_dir.iterdir():
+        if not _CACHE_FILE.fullmatch(path.name):
+            continue
+        # Transcripts persisted before scopes existed belong to the local scope.
+        legacy = scope == "local" and _LEGACY_FILE.fullmatch(path.name)
+        if legacy or path.name.split(".", 1)[0].endswith(suffix):
+            path.unlink(missing_ok=True)
 
 
 def cache_info() -> Dict[str, int]:
     """Return basic in-memory cache statistics."""
-    return {
-        "entries": len(_cache),
-        "total_chars": sum(len(v) for v in _cache.values()),
-    }
+    with _lock:
+        return {
+            "entries": len(_cache),
+            "total_chars": sum(len(entry.transcript) for entry in _cache.values()),
+        }
