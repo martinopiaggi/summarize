@@ -3,14 +3,19 @@
 Exposes all CLI functionality via a REST API. Auto-generated docs at /docs.
 """
 
+import asyncio
+import hashlib
+import hmac
 import os
 import re
+import secrets
 import tempfile
 import time
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Literal, Optional
+from typing import Annotated, Any, BinaryIO, Dict, List, Literal, Optional
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Form, HTTPException, Response, UploadFile
+from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
@@ -19,7 +24,7 @@ from summarizer.config import MAX_CHUNK_SIZE, MAX_OUTPUT_TOKENS, MAX_PARALLEL_CA
 from summarizer.config_file import load_config_file, merge_configs, find_config_file
 from summarizer.core import main
 from summarizer.exceptions import ConfigurationError
-from summarizer.prompts import get_available_prompts
+from summarizer.prompts import get_available_prompts, load_prompt_template
 from summarizer.api_utils import (
     build_runtime_config,
     format_output,
@@ -32,7 +37,13 @@ from summarizer.api_utils import (
     redact_config_response,
 )
 from summarizer.pdf import INSTALL_HINT, PdfExportError, parse_saved_summary, pdf_available, render_pdf
+from summarizer.runtime_env import normalize_config_section
 from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS
+
+# Extensions that never hold video. Containers such as .mp4, .webm and .ogg may, so they are left out.
+AUDIO_ONLY_EXTENSIONS = frozenset({
+    ".aac", ".aif", ".aiff", ".flac", ".m4a", ".mp3", ".oga", ".opus", ".wav", ".wma"
+})
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -85,6 +96,12 @@ class SummaryOptions(BaseModel, extra="forbid"):
     sidecar_order: Optional[SidecarOrder] = Field(
         None, description="fallback: after local transcription fails; first: before it"
     )
+    regenerate: bool = Field(
+        False, description="Write a new summary, but reuse cached media and transcripts"
+    )
+    refresh: bool = Field(
+        False, description="Ignore everything cached for this source, then cache the new results"
+    )
 
 
 class SummarizeRequest(SummaryOptions):
@@ -110,6 +127,9 @@ class SummarizeResponse(BaseModel):
     model: Optional[str] = None
     prompt_type: Optional[str] = None
     processing_time_seconds: float
+    incomplete: bool = Field(
+        False, description="Some sections are missing; the summary marks each gap with [Incomplete: ...]"
+    )
     error: Optional[str] = None
     error_type: Optional[str] = None
 
@@ -121,10 +141,16 @@ class BatchResult(BaseModel):
     error: Optional[str] = None
     error_type: Optional[str] = None
     processing_time_seconds: float
+    model: Optional[str] = None
+    prompt_type: Optional[str] = None
+    incomplete: bool = Field(
+        False, description="Some sections are missing; the summary marks each gap with [Incomplete: ...]"
+    )
 
 
 class BatchResponse(BaseModel):
     success_count: int
+    incomplete_count: int = Field(0, description="Successful results with missing sections")
     total_count: int
     results: List[BatchResult]
     overall_processing_time_seconds: float
@@ -161,9 +187,27 @@ class ConfigResponse(BaseModel):
 # Config helpers
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _build_runtime_config_from_request(req: SummaryOptions, source: str, source_type: str) -> dict:
+_SCOPE_KEY = secrets.token_bytes(32)
+
+
+def _cache_scope(request: Request) -> str:
+    """Separate callers that a gateway tells apart by their Authorization header.
+
+    The header is hashed with a key private to this process, so the scope reveals nothing about it.
+    """
+    credentials = request.headers.get("authorization")
+    if not credentials:
+        return "http"
+    return "http:" + hmac.new(_SCOPE_KEY, credentials.encode(), hashlib.sha256).hexdigest()
+
+
+def _merge_request_config(req: SummaryOptions) -> dict:
+    """Read summarizer.yaml once and validate the settings shared by every source of a request."""
     overrides = req.model_dump(
-        exclude={"source", "sources", "type", "file", "output_format", "verbose", "force_download"},
+        exclude={
+            "source", "sources", "type", "file", "output_format", "verbose", "force_download",
+            "regenerate", "refresh",
+        },
         exclude_none=True,
     )
     merged = merge_configs(load_config_file(), overrides)
@@ -179,24 +223,55 @@ def _build_runtime_config_from_request(req: SummaryOptions, source: str, source_
             "base_url and model are required. Either use a named 'provider' that exists in summarizer.yaml, "
             "or provide base_url and model explicitly."
         )
-
-    return build_runtime_config(
-        merged=merged,
-        source=source,
-        type_of_source=source_type,
-        verbose=req.verbose,
-        force_download=req.force_download,
-    )
+    load_prompt_template(merged["prompt_type"])
+    return merged
 
 
-async def _run_summary(
-    req: SummaryOptions, source: str, source_type: str, *, display_name: str | None = None,
+def _has_no_video(source: str, source_type: str) -> bool:
+    """Whether a source is known to be text or audio, which a video endpoint cannot use."""
+    if source_type == "TXT":
+        return True
+    if source_type == "Local File":
+        return Path(source).suffix.lower() in AUDIO_ONLY_EXTENSIONS | TEXT_EXTENSIONS
+    if source_type == "Video URL":
+        try:
+            return Path(urlsplit(source).path).suffix.lower() in AUDIO_ONLY_EXTENSIONS
+        except ValueError:  # malformed URL: the pipeline reports it
+            return False
+    return False
+
+
+def _run_summary(
+    req: SummaryOptions,
+    merged: dict,
+    source: str,
+    source_type: str,
+    cache_scope: str,
+    *,
+    display_name: str | None = None,
+    cache_source_id: str | None = None,
 ) -> SummarizeResponse:
+    """Summarize one source with already merged settings. Blocking: call it from a worker thread."""
     started = time.monotonic()
     name = display_name or source
     try:
-        config = _build_runtime_config_from_request(req, source, source_type)
-        summary = await run_in_threadpool(main, config)
+        config = build_runtime_config(
+            merged=merged,
+            source=source,
+            type_of_source=source_type,
+            verbose=req.verbose,
+            force_download=req.force_download,
+        )
+        # Set here rather than merged, so neither the request nor the YAML can choose a scope or identity.
+        config.update(
+            cache_scope=cache_scope,
+            cache_source_id=cache_source_id,
+            regenerate=req.regenerate,
+            refresh=req.refresh,
+        )
+        if config.get("visual") and _has_no_video(source, source_type):
+            config["visual"] = False
+        summary = main(config)
         metadata = {key: config.get(key) for key in ("model", "prompt_type")}
         return SummarizeResponse(
             success=True,
@@ -205,10 +280,54 @@ async def _run_summary(
             format=req.output_format,
             model=config.get("model"),
             prompt_type=config.get("prompt_type"),
+            incomplete=bool(config.get("incomplete")),
             processing_time_seconds=round(time.monotonic() - started, 2),
         )
     except Exception as exc:
         return _error_response(name, req.output_format, time.monotonic() - started, exc)
+
+
+def _summarize_source(req: SummarizeRequest, cache_scope: str) -> SummarizeResponse:
+    started = time.monotonic()
+    try:
+        merged = _merge_request_config(req)
+    except Exception as exc:
+        return _error_response(req.source, req.output_format, time.monotonic() - started, exc)
+    return _run_summary(req, merged, req.source, req.type, cache_scope)
+
+
+def _save_upload(upload: BinaryIO, path: Path) -> str:
+    """Copy an upload to path and return the SHA-256 of its bytes."""
+    digest = hashlib.sha256()
+    with path.open("wb") as target:
+        while chunk := upload.read(1024 * 1024):
+            digest.update(chunk)
+            target.write(chunk)
+    return digest.hexdigest()
+
+
+def _summarize_upload(req: UploadRequest, cache_scope: str) -> SummarizeResponse:
+    started = time.monotonic()
+    filename = req.file.filename or "upload"
+    ext = Path(filename).suffix.lower()
+    source_type = req.type or ("TXT" if ext in TEXT_EXTENSIONS else "Local File")
+    try:
+        merged = _merge_request_config(req)  # before copying a large file that could not be used
+        with tempfile.TemporaryDirectory(prefix="summarizer_upload_") as folder:
+            path = Path(folder, "upload" + ext)
+            digest = _save_upload(req.file.file, path)
+            return _run_summary(
+                req, merged, str(path), source_type, cache_scope,
+                display_name=filename,
+                # The same bytes read as text or as media give different transcripts.
+                cache_source_id=f"upload:{source_type}:{digest}",
+            )
+    except Exception as exc:
+        return _error_response(filename, req.output_format, time.monotonic() - started, exc)
+
+
+def _with_normalized_keys(section: dict | None) -> dict:
+    return {**(section or {}), **normalize_config_section(section)}
 
 
 def _pdf_filename(source: Optional[str]) -> str:
@@ -279,10 +398,11 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
     @application.get("/providers")
     async def providers() -> List[ProviderInfo]:
         """List all configured providers from summarizer.yaml."""
-        file_config = load_config_file()
-        providers_cfg = file_config.get("providers", {})
+        # asyncio's executor, because long summaries can fill the thread pool that runs them.
+        file_config = await asyncio.to_thread(load_config_file)
         result = []
-        for name, cfg in providers_cfg.items():
+        for name, section in (file_config.get("providers") or {}).items():
+            cfg = normalize_config_section(section)
             result.append(ProviderInfo(
                 name=name,
                 base_url=cfg.get("base_url"),
@@ -298,13 +418,19 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
 
     @application.get("/config")
     async def config() -> ConfigResponse:
-        """Get the active merged configuration (sensitive keys redacted)."""
-        file_config = load_config_file()
+        """Get the active merged configuration (sensitive keys redacted).
+
+        Settings keep their spelling in summarizer.yaml and also appear under their snake_case name.
+        """
+        file_config = await asyncio.to_thread(load_config_file)
         safe_config = redact_config_response(file_config)
-        defaults = safe_config.get("defaults", {})
-        providers_cfg = safe_config.get("providers", {})
+        defaults = _with_normalized_keys(safe_config.get("defaults"))
+        providers_cfg = {
+            name: _with_normalized_keys(section)
+            for name, section in (safe_config.get("providers") or {}).items()
+        }
         default_provider = safe_config.get("default_provider")
-        config_path = find_config_file()
+        config_path = await asyncio.to_thread(find_config_file)
         return ConfigResponse(
             default_provider=default_provider,
             providers=providers_cfg,
@@ -313,35 +439,22 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         )
 
     @application.post("/summarize", response_model=SummarizeResponse)
-    async def summarize(req: SummarizeRequest) -> SummarizeResponse:
+    async def summarize(req: SummarizeRequest, request: Request) -> SummarizeResponse:
         """Summarize a video from a URL or file path."""
-        return await _run_summary(req, req.source, req.type)
+        return await run_in_threadpool(_summarize_source, req, _cache_scope(request))
 
     @application.post("/summarize/upload", response_model=SummarizeResponse)
     async def summarize_upload(
         req: Annotated[UploadRequest, Form(media_type="multipart/form-data")],
+        request: Request,
     ) -> SummarizeResponse:
         """Summarize an uploaded video, audio or text file."""
-        started = time.monotonic()
-        filename = req.file.filename or "upload"
-        ext = Path(filename).suffix.lower()
-        source_type = req.type or ("TXT" if ext in TEXT_EXTENSIONS else "Local File")
-        try:
-            with tempfile.TemporaryDirectory(prefix="summarizer_upload_") as folder:
-                path = Path(folder, "upload" + ext)
-                with path.open("wb") as target:
-                    while chunk := await req.file.read(1024 * 1024):
-                        if target.tell() + len(chunk) > DEFAULT_MAX_UPLOAD_MB * 1024 * 1024:
-                            raise HTTPException(
-                                status_code=413,
-                                detail=f"File exceeds maximum upload size of {DEFAULT_MAX_UPLOAD_MB} MB",
-                            )
-                        target.write(chunk)
-                return await _run_summary(req, str(path), source_type, display_name=filename)
-        except HTTPException:
-            raise
-        except OSError as exc:
-            return _error_response(filename, req.output_format, time.monotonic() - started, exc)
+        if (req.file.size or 0) > DEFAULT_MAX_UPLOAD_MB * 1024 * 1024:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File exceeds maximum upload size of {DEFAULT_MAX_UPLOAD_MB} MB",
+            )
+        return await run_in_threadpool(_summarize_upload, req, _cache_scope(request))
 
     @application.post(
         "/pdf",
@@ -360,6 +473,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         body, saved_source, generated_at = parse_saved_summary(req.markdown)
         source = req.source or saved_source
         try:
+            file_config = await asyncio.to_thread(load_config_file)
             data = await run_in_threadpool(
                 render_pdf,
                 body,
@@ -368,7 +482,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
                 style=req.prompt_type,
                 model=req.model,
                 generated_at=generated_at,
-                settings=load_config_file().get("pdf"),
+                settings=file_config.get("pdf"),
             )
         except (ConfigurationError, PdfExportError) as exc:
             raise HTTPException(status_code=500, detail=str(exc))
@@ -379,16 +493,26 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         )
 
     @application.post("/summarize/batch", response_model=BatchResponse)
-    async def summarize_batch(req: BatchRequest) -> BatchResponse:
+    async def summarize_batch(req: BatchRequest, request: Request) -> BatchResponse:
         """Summarize multiple sources in one request.
 
         Each source is processed sequentially. Results are returned in the same
-        order as the input sources list.
+        order as the input sources list. All of them use the settings read when
+        the request starts.
         """
         overall_start = time.monotonic()
+        cache_scope = _cache_scope(request)
+        merged, config_error = {}, None
+        try:
+            merged = await run_in_threadpool(_merge_request_config, req)
+        except Exception as exc:
+            config_error = exc
         results = []
         for source in req.sources:
-            response = await _run_summary(req, source, req.type)
+            if config_error:
+                response = _error_response(source, req.output_format, 0.0, config_error)
+            else:
+                response = await run_in_threadpool(_run_summary, req, merged, source, req.type, cache_scope)
             results.append(BatchResult(
                 source=source,
                 success=response.success,
@@ -396,6 +520,9 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
                 error=response.error,
                 error_type=response.error_type,
                 processing_time_seconds=response.processing_time_seconds,
+                model=response.model,
+                prompt_type=response.prompt_type,
+                incomplete=response.incomplete,
             ))
 
         success_count = sum(1 for r in results if r.success)
@@ -403,6 +530,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
 
         return BatchResponse(
             success_count=success_count,
+            incomplete_count=sum(1 for r in results if r.incomplete),
             total_count=len(req.sources),
             results=results,
             overall_processing_time_seconds=round(overall_elapsed, 2),

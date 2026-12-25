@@ -596,6 +596,18 @@
             "title": "Type",
             "description": "Source type for all items",
             "default": "YouTube Video"
+          },
+          "regenerate": {
+            "type": "boolean",
+            "title": "Regenerate",
+            "description": "Write a new summary, but reuse cached media and transcripts",
+            "default": false
+          },
+          "refresh": {
+            "type": "boolean",
+            "title": "Refresh",
+            "description": "Ignore everything cached for this source, then cache the new results",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -625,6 +637,12 @@
           "overall_processing_time_seconds": {
             "title": "Overall Processing Time Seconds",
             "type": "number"
+          },
+          "incomplete_count": {
+            "type": "integer",
+            "title": "Incomplete Count",
+            "description": "Successful results with missing sections",
+            "default": 0
           }
         },
         "required": [
@@ -682,6 +700,34 @@
           "processing_time_seconds": {
             "title": "Processing Time Seconds",
             "type": "number"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "prompt_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Type"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "title": "Incomplete",
+            "description": "Some sections are missing; the summary marks each gap with [Incomplete: ...]",
+            "default": false
           }
         },
         "required": [
@@ -1032,6 +1078,18 @@
             ],
             "title": "Type",
             "description": "Source type (auto-detected if omitted)"
+          },
+          "regenerate": {
+            "type": "boolean",
+            "title": "Regenerate",
+            "description": "Write a new summary, but reuse cached media and transcripts",
+            "default": false
+          },
+          "refresh": {
+            "type": "boolean",
+            "title": "Refresh",
+            "description": "Ignore everything cached for this source, then cache the new results",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -1558,6 +1616,18 @@
             "title": "Type",
             "description": "Source type",
             "default": "YouTube Video"
+          },
+          "regenerate": {
+            "type": "boolean",
+            "title": "Regenerate",
+            "description": "Write a new summary, but reuse cached media and transcripts",
+            "default": false
+          },
+          "refresh": {
+            "type": "boolean",
+            "title": "Refresh",
+            "description": "Ignore everything cached for this source, then cache the new results",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -1632,6 +1702,12 @@
               }
             ],
             "title": "Error Type"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "title": "Incomplete",
+            "description": "Some sections are missing; the summary marks each gap with [Incomplete: ...]",
+            "default": false
           }
         },
         "required": [
