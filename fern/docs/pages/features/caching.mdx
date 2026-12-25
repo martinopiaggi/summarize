@@ -8,13 +8,13 @@ If the third of three video segments fails with HTTP 503, run the same source wi
 | --- | --- | --- | --- |
 | Resume or reopen | Run unchanged | **Run** | Reuse matching sections. Retry missing work unless the outcome is uncertain. |
 | Restyle | Change `--prompt-type` | Change **Style**, then **Run** | New analysis unless that style is already cached. Matching transcripts, JEV scores and prepared video can be reused. |
-| Get a fresh answer | `--regenerate` | **Run again → Generate again** | Generate new answers from available inputs. |
-| Fetch changed content at the same URL | `--refresh` | **Run again → Refresh source** | Bypass matching caches, including reusable upload IDs, and store fresh work. |
+| Get a fresh answer | `--regenerate` | — | Generate new answers from available inputs. |
+| Fetch changed content at the same URL | `--refresh` | — | Bypass matching caches, including reusable upload IDs, and store fresh work. |
 | Forget local work | `--clear-cache` | **Settings → Clear saved work** | Clear the CLI or session cache, not saved summaries or history. |
 
 The [HTTP API](../usage/http-api) accepts `regenerate` and `refresh`. [Telegram](../integrations/telegram) has **Restyle** and can **Send again** without generating a new answer.
 
-**After a timeout**, an uncertain request may already have been billed. While its checkpoint exists, a normal run will not replay it. Check the provider before choosing **Generate again** or `--regenerate`, which requests new answers for the whole source. See [Retry Behavior](../usage/retry-behavior).
+**After a timeout**, an uncertain request may already have been billed. While its checkpoint exists, a normal run will not replay it. Check the provider before using `--regenerate`, which requests new answers for the whole source. See [Retry Behavior](../usage/retry-behavior).
 
 ## Between CLI invocations
 

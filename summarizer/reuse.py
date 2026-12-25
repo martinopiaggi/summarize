@@ -62,7 +62,7 @@ _pending = {}
 _timer = None
 _used = 0
 _UNCERTAIN = object()
-_REPLAY_WARNING = "Generation may have been billed. Use Generate again (--regenerate) to retry explicitly."
+_REPLAY_WARNING = "Generation may have been billed. Check with the provider before retrying with --regenerate."
 
 
 def _discard(key):

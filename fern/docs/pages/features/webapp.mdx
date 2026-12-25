@@ -20,10 +20,9 @@ Paste a link in the **URL** tab, or drop a file in the **File** tab, then press 
 
 After running a source, switch between **Summary** and **Transcript**. The transcript tab shows the complete cached transcript when available (not the passages selected by JEV). **Download**, **Print PDF**, **Copy to clipboard**, and **Publish** (share on tinypaste) use whichever tab is selected. **Print PDF** lays the tab out as a printable PDF when you click it; it needs the `pdf` extra, which the Docker image includes. See [Print to PDF](print-to-pdf). If no transcript is available for a result, the transcript actions are hidden. Summaries restored from disk do not include their transcripts.
 
-## Running again
+## Saved work
 
 - **Run** reuses matching work in this session. After a partial result, check the `[Incomplete: …]` markers and use **Run** to retry eligible gaps. [Uncertain requests](../usage/retry-behavior) are not replayed while their markers remain. Change **Style** first to restyle the same source.
-- Under **Run again**, choose **Generate again** for new answers from available inputs or **Refresh source** to start from the source again.
 - **Settings → Clear saved work** clears this session's [cache](caching), not history. The File tab's **Clear** only removes the selected file.
 
 ## Job Lifecycle

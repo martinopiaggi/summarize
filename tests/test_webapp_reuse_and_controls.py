@@ -55,9 +55,9 @@ def _check(app, label):
     return next((box for box in app.checkbox if box.label == label), None)
 
 
-def _run_url(app, key="run_url", url=URL):
-    next(box for box in app.text_input if box.label == "Video URL").set_value(url)
-    app.button(key=key).click().run()
+def _run_url(app):
+    next(box for box in app.text_input if box.label == "Video URL").set_value(URL)
+    app.button(key="run_url").click().run()
     assert not app.exception
     return app
 
@@ -100,7 +100,7 @@ def test_a_resumed_job_locks_every_action_until_it_finishes(page):
         return "Late summary"
 
     page.run.side_effect = slow
-    actions = ("run_url", "regenerate_url", "refresh_url", "run_file", "clear_saved_work")
+    actions = ("run_url", "run_file", "clear_saved_work")
     app = page.open()
     # Leave the page mid-run, like a user interaction does.
     with patch("webapp.ui._await_job", side_effect=lambda job, status: st.stop()):
@@ -175,23 +175,19 @@ def test_configured_retention_is_honored_or_rejected(page, ttl, label):
         assert "openai-upload-ttl-seconds must be" in app.error[0].value
 
 
-def test_run_reuses_and_the_other_actions_skip_saved_work_once(page):
-    app = page.open()
-    for key in ("run_url", "regenerate_url", "refresh_url", "run_url"):
-        _run_url(app, key)
+def test_both_tabs_offer_only_the_standard_run_action(page):
+    app = _run_url(page.open())
+    assert {button.key for button in app.button if button.label == "Run"} == {"run_url", "run_file"}
+    assert not any(panel.label == "Run again" for panel in app.expander)
+    assert not {"Generate again", "Refresh source"} & {button.label for button in app.button}
+    config = page.run.call_args.args[0]
+    assert not config.get("regenerate") and not config.get("refresh")
+    assert not config.get("cache_source_id")
 
-    configs = [call.args[0] for call in page.run.call_args_list]
-    flags = [(bool(c.get("regenerate")), bool(c.get("refresh"))) for c in configs]
-    assert flags == [(False, False), (True, False), (False, True), (False, False)]
-    assert not any(config.get("cache_source_id") for config in configs)
 
-
-def test_refreshed_result_still_reads_its_transcript(page):
-    def lookup(config):
-        return (None if config.get("refresh") else "00:00:00 words", "key", "memory")
-
-    with patch("webapp.ui.get_cached_transcript", side_effect=lookup):
-        app = _run_url(page.open(), "refresh_url")
+def test_finished_result_reads_its_transcript(page):
+    with patch("webapp.ui.get_cached_transcript", return_value=("00:00:00 words", "key", "memory")):
+        app = _run_url(page.open())
     assert app.session_state.current_transcript == "00:00:00 words"
 
 

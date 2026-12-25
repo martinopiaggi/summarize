@@ -429,9 +429,8 @@ def _remove_quietly(path):
 
 def _start_job(
     source, display_name, source_type, force_download, sidebar, file_config,
-    cleanup=None, source_id=None, run_options=None,
+    cleanup=None, source_id=None,
 ):
-    """Start the worker. ``run_options`` may set ``regenerate`` or ``refresh`` for this run."""
     if st.session_state.get("active_job") is not None:
         raise RuntimeError("A summarization is already running.")
     config = job_config(source, source_type, force_download, sidebar, file_config)
@@ -441,7 +440,6 @@ def _start_job(
     }
     if source_id:
         config["cache_source_id"] = source_id
-    config.update(run_options or {})
     job = SummarizeJob(
         lambda status: run_summarization(config, status),
         context={
@@ -492,10 +490,8 @@ def _add_result(outcome, job):
     source, summary = context["display_name"], job.result
     transcript = None
     if config["cache_transcript"] and not config["visual"]:
-        # A refresh must skip the cache while running, not when reading its own transcript.
-        lookup = {**config, "refresh": False} if config.get("refresh") else config
         try:
-            transcript = get_cached_transcript(lookup)[0]
+            transcript = get_cached_transcript(config)[0]
         except (OSError, UnicodeError):
             pass  # an unreadable cache file must not hide the finished summary
     meta = {
@@ -570,26 +566,6 @@ def _render_active_job():
     return True
 
 
-def _run_again_options(key, disabled):
-    """Buttons that deliberately skip saved work; returns the clicked one's run options."""
-    with st.expander("Run again"):
-        st.caption("Run reuses matching work saved in this session. These options do not.")
-        again_col, refresh_col = st.columns(2)
-        with again_col:
-            regenerate = st.button(
-                "Generate again", key=f"regenerate_{key}", disabled=disabled, use_container_width=True,
-                help="Ask the model for a new answer. Keeps the saved media and transcript.",
-            )
-        with refresh_col:
-            refresh = st.button(
-                "Refresh source", key=f"refresh_{key}", disabled=disabled, use_container_width=True,
-                help="Fetch and process the source again, then ask the model for a new answer.",
-            )
-    if refresh:
-        return {"refresh": True}
-    return {"regenerate": True} if regenerate else None
-
-
 def _render_url_tab(sidebar, file_config):
     col1, col2 = st.columns([4, 1])
     with col1:
@@ -605,17 +581,13 @@ def _render_url_tab(sidebar, file_config):
         )
 
     st.caption(_run_note(sidebar, video_url))
-    run_options = _run_again_options("url", st.session_state.get("active_job") is not None)
-    if (url_btn or run_options) and video_url:
+    if url_btn and video_url:
         if not video_url.startswith("http"):
             st.warning("URL must start with http or https")
             return
         source_type = url_source_type(video_url)
         try:
-            _start_job(
-                video_url, video_url, source_type, sidebar["force_download"], sidebar, file_config,
-                run_options=run_options,
-            )
+            _start_job(video_url, video_url, source_type, sidebar["force_download"], sidebar, file_config)
         except ConfigurationError as exc:
             st.error(str(exc))
         else:
@@ -714,15 +686,12 @@ def _render_file_tab(sidebar, file_config):
             "Clear", use_container_width=True, key="clear_uploaded_file",
             disabled=uploaded_state is None,
         )
-    run_options = _run_again_options("file", run_disabled)
 
     if clear_clicked:
         clear_uploaded_file_state()
         st.rerun()
 
-    if run_clicked or run_options:
-        if not uploaded_state:
-            return
+    if run_clicked and uploaded_state:
         file_ext = Path(uploaded_state["name"]).suffix.lower()
         is_text_file = file_ext in TEXT_EXTENSIONS
         tmp_path = None
@@ -734,7 +703,7 @@ def _render_file_tab(sidebar, file_config):
                 tmp_path, uploaded_state["name"],
                 "TXT" if is_text_file else "Local File", not is_text_file,
                 sidebar, file_config, cleanup=lambda: _remove_quietly(tmp_path),
-                source_id=upload_source_id(uploaded_state["bytes"]), run_options=run_options,
+                source_id=upload_source_id(uploaded_state["bytes"]),
             )
         except Exception as e:
             if tmp_path:

@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `openai-vision` preset enables visual mode and defaults to **Distill Wisdom** in the example, Docker and `--init-config` configurations.
 - Direct OpenAI support for `gpt-6.3-astra`. Transcript summaries use Responses. Visual mode uploads MP4 segments to Files, uses `video_read` in Responses and requests deletion after each segment by default. `openai-upload-ttl-seconds` opts into expiring uploads; reusable IDs stay in process memory only.
 - [Scoped reuse](https://summarize.martino.im/features/caching) for transcripts, prepared video, JEV scores and successful analysis sections, with age and size limits, shared work for simultaneous requests and optional disk checkpoints for transcripts and results.
-- Resume partial summaries with a normal run. CLI, Streamlit and HTTP support regeneration and source refresh. CLI and Streamlit can also clear local work. Partial outputs mark gaps with `[Incomplete: …]`; HTTP reports `incomplete` and batch `incomplete_count`.
+- Resume partial summaries with a normal run. CLI and HTTP support regeneration and source refresh. CLI and Streamlit can also clear local work. Partial outputs mark gaps with `[Incomplete: …]`; HTTP reports `incomplete` and batch `incomplete_count`.
 - Telegram saves history before delivery when enabled, offers **Send again** via `/status` without new model calls, and reports interrupted jobs instead of replaying them.
 
 ### Changed
