@@ -2,6 +2,7 @@
 
 import json
 import re
+from importlib.resources import files
 from pathlib import Path
 from typing import Dict, Optional, Any
 
@@ -194,53 +195,4 @@ def create_example_config() -> str:
     Returns:
         YAML string with example configuration
     """
-    example_path = Path(__file__).resolve().parent.parent / "summarizer.example.yaml"
-    if example_path.exists():
-        return example_path.read_text(encoding="utf-8")
-    return """# Summarizer Configuration
-# Copy to ./summarizer.yaml or run: python -m summarizer --init-config
-
-default_provider: groq
-
-providers:
-  groq:
-    base_url: https://api.groq.com/openai/v1
-    model: openai/gpt-oss-120b
-
-  gemini:
-    base_url: https://generativelanguage.googleapis.com/v1beta/openai
-    model: gemini-3.5-flash-lite
-
-  deepseek:
-    base_url: https://api.deepseek.com/v1
-    model: deepseek-v4-flash
-
-  openai: &openai
-    base_url: https://api.openai.com/v1
-    model: gpt-6.3-astra
-    visual-input-mode: upload
-    visual-max-size-mb: 480
-    visual-max-duration-seconds: 600
-
-  openai-vision:
-    <<: *openai
-    visual: true
-    prompt-type: Distill Wisdom
-
-  nvidia:
-    base_url: https://integrate.api.nvidia.com/v1
-    model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
-
-defaults:
-  prompt-type: Questions and answers
-  chunk-size: 120000
-  parallel-calls: 10
-  max-tokens: 4096
-  output-language: auto
-  speed: 1.0
-  use-proxy: false
-  output-dir: summaries
-  keep-history: false
-  cobalt-base-url: http://localhost:9000
-  cache-transcript: true
-"""
+    return files("summarizer").joinpath("summarizer.example.yaml").read_text(encoding="utf-8")

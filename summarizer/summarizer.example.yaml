@@ -1,0 +1,127 @@
+# Summarizer Configuration
+# Copy to ./summarizer.yaml or run: python -m summarizer --init-config
+
+default_provider: groq
+
+providers:
+  groq:
+    base_url: https://api.groq.com/openai/v1
+    model: openai/gpt-oss-120b
+
+  gemini:
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    model: gemini-3.5-flash-lite
+
+  deepseek:
+    base_url: https://api.deepseek.com/v1
+    model: deepseek-v4-flash
+
+  openai: &openai
+    base_url: https://api.openai.com/v1
+    model: gpt-6.3-astra
+    visual-input-mode: upload
+    visual-max-size-mb: 480
+    visual-max-duration-seconds: 600
+
+  openai-vision:
+    <<: *openai
+    visual: true
+    prompt-type: Distill Wisdom
+
+  nvidia:
+    base_url: https://integrate.api.nvidia.com/v1
+    model: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning
+
+  openrouter:
+    base_url: https://openrouter.ai/api/v1
+    model: google/gemini-3.1-flash-lite
+
+  # Same provider, different model for text vs video
+  openrouter-text:
+    base_url: https://openrouter.ai/api/v1
+    model: gpt-5.5
+
+  openrouter-video:
+    base_url: https://openrouter.ai/api/v1
+    model: minimax/minimax-m3
+
+  # URL mode: sends YouTube URLs directly without downloading
+  openrouter-youtube:
+    base_url: https://openrouter.ai/api/v1
+    model: google/gemini-3.1-flash-lite
+    visual-input-mode: url
+
+  perplexity:
+    base_url: https://openrouter.ai/api/v1
+    model: perplexity/sonar
+    chunk-size: 128000
+
+  litellm-anthropic:
+    base_url: litellm
+    model: anthropic/claude-sonnet-4-6
+
+  litellm-groq:
+    base_url: litellm
+    model: groq/llama-3.3-70b-versatile
+
+# ─────────────────────────────────────────────────────────────────────
+# URL Mode (Optional)
+# ─────────────────────────────────────────────────────────────────────
+# If your model supports receiving YouTube URLs directly, you can add
+# visual-input-mode: url to skip downloading/splitting/encoding:
+#
+#   openrouter-minimax-youtube:
+#     base_url: https://openrouter.ai/api/v1
+#     model: minimax/minimax-m3
+#     visual-input-mode: url
+# ─────────────────────────────────────────────────────────────────────
+
+defaults:
+  use-jev-prefiltering: false
+  jev-provider: openrouter
+  jev-include: ""  # e.g. a particular concept about this video to filter
+  jev-exclude: ""  # e.g. Sponsorship and self-promotion
+  jev-keep-ratio: 0.35
+  jev-threshold: 0.5
+  jev-timeout: 5.0
+  prompt-type: Questions and answers
+  chunk-size: 120000
+  parallel-calls: 10
+  max-tokens: 4096
+  output-language: auto
+  speed: 1.0
+  use-proxy: false
+  output-dir: summaries
+  keep-history: false
+  cobalt-base-url: http://localhost:9000
+  # Optional transcript sidecar for video URLs (set TRANSCRIPTFETCH_API_KEY in .env)
+  sidecar: none  # or: transcriptfetch
+  sidecar-order: fallback  # fallback = after local transcription fails; first = before it
+  cache-transcript: true
+  cache-transcript-persist: false
+  # cache-transcript-dir: summaries/.cache/transcripts
+  # Docker: copy summarizer.docker.yaml or set SUMMARIZER_KEEP_HISTORY / SUMMARIZER_CACHE_PERSIST
+  # Reuse prepared media and finished summaries on repeat runs; these are the defaults.
+  # cache-media: true
+  # cache-results: true
+  # cache-ttl-seconds: 1800
+  # cache-max-mb: 1024
+  # Keep uploaded video on OpenAI for reuse: 3600-2592000 seconds. 0 deletes it after each run.
+  # openai-upload-ttl-seconds: 0
+  visual: false
+  visual-compression: off
+  visual-chunk-seconds: auto
+  visual-chunk-overlap-seconds: 0
+  # visual-max-size-mb: 100
+  # visual-max-duration-seconds: 120
+
+# Printed PDFs (needs the pdf extra). Every key is optional; these are the defaults.
+# See https://summarize.martino.im/features/print-to-pdf#page-layout
+# pdf:
+#   paper: a4                # a5, us-letter... any paper Typst knows
+#   margin: {top: 2.2cm, bottom: 2.5cm, x: 2.3cm}   # or one length for every side: 2cm
+#   font: Libertinus Serif   # any font installed where the PDF is made
+#   mono-font: DejaVu Sans Mono
+#   font-size: 10.5pt        # headings, tables and code keep their proportions
+#   line-spacing: 0.62em
+#   justify: true

@@ -3,17 +3,33 @@ name: Publish Docker image
 on:
   push:
     branches: [main]
+    # Publishing a release pushes its tag, so a release trigger would build twice.
     tags: ["v*"]
-  release:
-    types: [published]
+    # Only what ends up in the image. GitHub ignores path filters for tags.
+    paths:
+      - "summarizer/**"
+      - "webapp/**"
+      - ".streamlit/**"
+      - "app.py"
+      - "pyproject.toml"
+      - "summarizer.docker.yaml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/publish-ghcr.yml"
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   build-and-push:
+    needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v5
 
@@ -36,10 +52,17 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
+      - name: Pick the weekly dependency refresh key
+        id: deps
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
       - uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: DEPS_REFRESH=${{ steps.deps.outputs.week }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

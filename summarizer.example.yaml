@@ -101,6 +101,13 @@ defaults:
   cache-transcript-persist: false
   # cache-transcript-dir: summaries/.cache/transcripts
   # Docker: copy summarizer.docker.yaml or set SUMMARIZER_KEEP_HISTORY / SUMMARIZER_CACHE_PERSIST
+  # Reuse prepared media and finished summaries on repeat runs; these are the defaults.
+  # cache-media: true
+  # cache-results: true
+  # cache-ttl-seconds: 1800
+  # cache-max-mb: 1024
+  # Keep uploaded video on OpenAI for reuse: 3600-2592000 seconds. 0 deletes it after each run.
+  # openai-upload-ttl-seconds: 0
   visual: false
   visual-compression: off
   visual-chunk-seconds: auto

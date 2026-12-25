@@ -15,12 +15,20 @@ RUN apt-get update \
 
 WORKDIR /app
 
-# Copy dependency definition first for better layer caching
-COPY pyproject.toml README.md ./
+# Dependencies go in their own layer, so source changes do not reinstall them.
+# The layer is reused until pyproject.toml or DEPS_REFRESH changes; CI passes the
+# current week, since yt-dlp and friends need regular updates.
+ARG DEPS_REFRESH=
+COPY pyproject.toml ./
+RUN echo "Dependency refresh: ${DEPS_REFRESH:-none}" \
+    && python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; print(*p['dependencies'], *p['optional-dependencies']['pdf'], sep='\n')" > /tmp/requirements.txt \
+    && pip install --no-cache-dir -r /tmp/requirements.txt "streamlit>=1.52.0" \
+    && rm /tmp/requirements.txt
 
-# Install Python dependencies (non-editable install); the pdf extra powers Print PDF
+# Install the package itself (non-editable)
+COPY README.md ./
 COPY summarizer/ summarizer/
-RUN pip install --no-cache-dir ".[pdf]" "streamlit>=1.52.0"
+RUN pip install --no-cache-dir --no-deps .
 
 # Copy application files
 COPY app.py .

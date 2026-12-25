@@ -76,5 +76,5 @@ where = ["."]
 include = ["summarizer*"]
 
 [tool.setuptools.package-data]
-summarizer = ["prompts.json"]
+summarizer = ["prompts.json", "summarizer.example.yaml"]
 "summarizer.pdf" = ["*.typ"]

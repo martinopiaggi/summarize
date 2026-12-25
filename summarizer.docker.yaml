@@ -37,12 +37,36 @@ providers:
     base_url: https://openrouter.ai/api/v1
     model: google/gemini-3.1-flash-lite
 
+  # Same provider, different model for text vs video
+  openrouter-text:
+    base_url: https://openrouter.ai/api/v1
+    model: gpt-5.5
+
+  openrouter-video:
+    base_url: https://openrouter.ai/api/v1
+    model: minimax/minimax-m3
+
+  # URL mode: sends YouTube URLs directly without downloading
+  openrouter-youtube:
+    base_url: https://openrouter.ai/api/v1
+    model: google/gemini-3.1-flash-lite
+    visual-input-mode: url
+
+  perplexity:
+    base_url: https://openrouter.ai/api/v1
+    model: perplexity/sonar
+    chunk-size: 128000
+
+  # The litellm presets are left out: the image does not install the litellm extra.
+
 defaults:
   use-jev-prefiltering: false
   jev-provider: openrouter
   jev-include: ""
   jev-exclude: ""
   jev-keep-ratio: 0.35
+  jev-threshold: 0.5
+  jev-timeout: 5.0
   prompt-type: Questions and answers
   chunk-size: 120000
   parallel-calls: 10
@@ -58,6 +82,13 @@ defaults:
   sidecar-order: fallback  # fallback = after local transcription fails; first = before it
   cache-transcript: true
   cache-transcript-persist: true
+  # Reuse prepared media and finished summaries on repeat runs; these are the defaults.
+  # cache-media: true
+  # cache-results: true
+  # cache-ttl-seconds: 1800
+  # cache-max-mb: 1024
+  # Keep uploaded video on OpenAI for reuse: 3600-2592000 seconds. 0 deletes it after each run.
+  # openai-upload-ttl-seconds: 0
   visual: false
   visual-compression: off
   visual-chunk-seconds: auto
