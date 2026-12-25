@@ -3,8 +3,9 @@
 import argparse
 import os
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, TextIO
 from .config import parse_speed
 from .core import main
 from .progress import print_status
@@ -14,9 +15,19 @@ from .config_file import (
     find_config_file,
     create_example_config,
 )
-from .api_utils import build_runtime_config, format_output, get_file_extension
-from .exceptions import ConfigurationError
+from .api_utils import (
+    OUTPUT_FORMATS,
+    SOURCE_TYPES,
+    TRANSCRIPTION_METHODS,
+    WHISPER_MODELS,
+    build_runtime_config,
+    format_output,
+    get_file_extension,
+)
+from .exceptions import ConfigurationError, SummarizerError
+from .output import save_output
 from .pdf import INSTALL_HINT, PdfExportError, check_settings, parse_saved_summary, pdf_available, render_pdf
+from .prompts import get_available_prompts, load_prompt_template
 from .sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS
 
 
@@ -155,14 +166,7 @@ Examples:
     )
     parser.add_argument(
         "--type",
-        choices=[
-            "YouTube Video",
-            "Video URL",
-            "Google Drive Video Link",
-            "Dropbox Video Link",
-            "Local File",
-            "TXT",
-        ],
+        choices=SOURCE_TYPES,
         default="YouTube Video",
         help="Source type",
     )
@@ -203,14 +207,14 @@ Examples:
     parser.add_argument(
         "--output-format",
         "-f",
-        choices=["markdown", "json", "html", "pdf"],
+        choices=[*OUTPUT_FORMATS, "pdf"],
         default="markdown",
         help="Output format; pdf needs the pdf extra (default: markdown)",
     )
     parser.add_argument(
         "--no-save",
         action="store_true",
-        help="Print to stdout instead of saving to file",
+        help="Print only the result to stdout instead of saving to file; progress goes to stderr",
     )
     parser.add_argument(
         "--verbose",
@@ -220,17 +224,9 @@ Examples:
     )
 
     # Processing settings
-    # Dynamically load prompt types from prompts.json
-    import json, os as _os
-    _prompts_path = _os.path.join(_os.path.dirname(__file__), "prompts.json")
-    try:
-        with open(_prompts_path, "r", encoding="utf-8") as _f:
-            _prompt_choices = list(json.load(_f).keys())
-    except Exception:
-        _prompt_choices = []
     parser.add_argument(
         "--prompt-type",
-        choices=_prompt_choices,
+        choices=get_available_prompts(),
         default=None,
         help="Summary style",
     )
@@ -255,12 +251,12 @@ Examples:
     )
     parser.add_argument(
         "--transcription",
-        choices=["Cloud Whisper", "Local Whisper"],
+        choices=TRANSCRIPTION_METHODS,
         help="Transcription method when forcing download",
     )
     parser.add_argument(
         "--whisper-model",
-        choices=["tiny", "base", "small", "medium", "large"],
+        choices=WHISPER_MODELS,
         help="Whisper model size for local transcription (default: tiny for speed)",
     )
     parser.add_argument(
@@ -271,19 +267,43 @@ Examples:
     )
     parser.add_argument(
         "--use-proxy",
-        dest="use_proxy",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
         help="Route supported requests through the configured HTTP proxy",
     )
     parser.add_argument(
         "--visual",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=None,
         help=(
             "Send video directly to a video-capable model instead of transcribing "
             "audio. Providers with short video limits use temporal video chunks."
         ),
+    )
+
+    # Reuse of earlier work
+    parser.add_argument(
+        "--regenerate",
+        action="store_true",
+        default=None,
+        help="Ask the model again, but reuse prepared transcripts and media",
+    )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        default=None,
+        help="Ignore everything cached for the source and fetch it again",
+    )
+    parser.add_argument(
+        "--clear-cache",
+        action="store_true",
+        help="Delete locally cached work; without --source, exit afterwards",
+    )
+    parser.add_argument(
+        "--openai-upload-ttl-seconds",
+        type=int,
+        help="Keep videos uploaded to OpenAI for reuse this long, 3600 to 2592000 "
+        "(default: from YAML, else 0: delete right after use)",
     )
 
     jev_toggle = parser.add_mutually_exclusive_group()
@@ -304,8 +324,12 @@ def process_url(
     output_format: str = "markdown",
     no_save: bool = False,
     pdf_settings: Optional[dict] = None,
+    data_stdout: Optional[TextIO] = None,
 ) -> bool:
-    """Process a single URL."""
+    """Process a single URL; True only for a complete result in the requested format.
+
+    With ``no_save`` the result goes to ``data_stdout`` (default: ``sys.stdout``).
+    """
     if verbose:
         print_status(f"Starting processing for: {url}", "PROCESSING", verbose)
 
@@ -315,6 +339,9 @@ def process_url(
 
     try:
         summary = main(config)
+        complete = not config.get("incomplete")
+        if not complete:
+            print_status(f"Incomplete summary, some sections are missing: {url}", "WARNING", True)
 
         # Format output
         metadata = {
@@ -332,48 +359,45 @@ def process_url(
                 )
             except PdfExportError as exc:
                 # The summary cost real API calls: keep it as Markdown rather than lose it.
-                print_status(f"No PDF ({exc}); saving Markdown instead", "WARNING", True)
+                print_status(f"No PDF ({exc}); keeping Markdown instead", "WARNING", True)
+                complete = False
                 output_format = "markdown"
                 formatted = format_output(summary, url, output_format, metadata)
         else:
             formatted = format_output(summary, url, output_format, metadata)
 
         if no_save:
-            if isinstance(formatted, bytes):
-                sys.stdout.buffer.write(formatted)
-                sys.stdout.flush()
-            else:
-                print(formatted)
-            return True
+            # UTF-8 bytes: a Windows pipe would otherwise reject characters outside its code page.
+            data = formatted if isinstance(formatted, bytes) else f"{formatted}\n".encode("utf-8")
+            out = data_stdout or sys.stdout
+            out.buffer.write(data)
+            out.flush()
+            return complete
 
-        # Create output directory if it doesn't exist
-        os.makedirs(output_dir, exist_ok=True)
-
-        # Generate filename
-        from datetime import datetime
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        clean_url = url.split("?")[0].split("/")[-1]
-        ext = get_file_extension(output_format)
-        filename = f"{clean_url}_{timestamp}{ext}"
-        filepath = os.path.join(output_dir, filename)
-
-        # Save
-        if isinstance(formatted, bytes):
-            Path(filepath).write_bytes(formatted)
-        else:
-            with open(filepath, "w", encoding="utf-8") as f:
-                f.write(formatted)
+        filepath = save_output(output_dir, url, formatted, get_file_extension(output_format))
 
         if verbose:
             print_status(f"Summary saved to: {filepath}", "SUCCESS", verbose)
         else:
-            print_status(f"Saved {filename}", "SUCCESS", verbose)
+            print_status(f"Saved {filepath.name}", "SUCCESS", verbose)
 
-        return True
+        return complete
 
     except Exception as e:
         print_status(f"Error: {str(e)}", "ERROR", verbose)
         return False
+
+
+def load_cli_config(args) -> dict:
+    """Load --config or ./summarizer.yaml; {} with --no-config or without a file."""
+    if args.no_config:
+        return {}
+    if not args.config:
+        return load_config_file()
+    path = Path(args.config).expanduser()
+    if not path.is_file():
+        raise ConfigurationError(f"Config file not found: {path}")
+    return load_config_file(path)
 
 
 def print_saved_summaries(files: List[str], output: Optional[str] = None, settings: Optional[dict] = None) -> int:
@@ -407,7 +431,6 @@ def print_saved_summaries(files: List[str], output: Optional[str] = None, settin
 def cli():
     """Entry point for the CLI."""
     args = parse_args()
-    verbose = args.verbose
 
     # Handle server subcommand
     if args.command == "serve":
@@ -430,7 +453,7 @@ def cli():
 
     if args.command == "pdf":
         try:
-            file_config = {} if args.no_config else load_config_file(Path(args.config) if args.config else None)
+            file_config = load_cli_config(args)
         except ConfigurationError as exc:
             print_status(str(exc), "ERROR", True)
             sys.exit(1)
@@ -456,15 +479,40 @@ def cli():
         print(f"Created example config: {config_path}")
         return
 
-    # Load config file
-    file_config = {}
-    if not args.no_config:
-        config_path = args.config if args.config else None
-        file_config = load_config_file(config_path if config_path else None)
+    if args.no_save:
+        # stdout carries only the result, so every status line goes to stderr.
+        data_stdout = sys.stdout
+        with redirect_stdout(sys.stderr):
+            all_complete = summarize_sources(args, data_stdout)
+    else:
+        all_complete = summarize_sources(args, sys.stdout)
+    if not all_complete:
+        sys.exit(1)
 
-        if file_config and verbose:
-            found_path = find_config_file()
-            print_status(f"Loaded config from: {found_path}", "INFO", verbose)
+
+def summarize_sources(args, data_stdout: TextIO) -> bool:
+    """Summarize every --source; True when all of them gave a complete result."""
+    verbose = args.verbose
+
+    try:
+        file_config = load_cli_config(args)
+    except ConfigurationError as exc:
+        print_status(str(exc), "ERROR", True)
+        sys.exit(1)
+    if file_config and verbose:
+        print_status(f"Loaded config from: {args.config or find_config_file()}", "INFO", verbose)
+
+    if args.clear_cache:
+        from .reuse import clear_cache
+
+        try:
+            clear_cache("local")
+        except (OSError, SummarizerError) as exc:
+            print_status(f"Could not clear the cache: {exc}", "ERROR", True)
+            sys.exit(1)
+        print_status("Cleared the local cache", "SUCCESS", verbose)
+        if not args.source:
+            return True
 
     # Build CLI args dict
     cli_args = {
@@ -487,6 +535,9 @@ def cli():
         "sidecar_order": args.sidecar_order,
         "use_proxy": args.use_proxy,
         "visual": args.visual,
+        "regenerate": args.regenerate,
+        "refresh": args.refresh,
+        "openai_upload_ttl_seconds": args.openai_upload_ttl_seconds,
         "use_jev_prefiltering": args.use_jev_prefiltering,
         "jev_provider": args.jev_provider,
         "jev_include": args.jev_include,
@@ -527,7 +578,10 @@ def cli():
         except PdfExportError as exc:
             print_status(str(exc), "ERROR", True)
             sys.exit(1)
-        if args.no_save and sys.stdout.isatty():
+        if args.no_save and len(args.source) > 1:
+            print_status("--no-save can write only one PDF to stdout: pass a single --source", "ERROR", True)
+            sys.exit(1)
+        if args.no_save and data_stdout.isatty():
             print_status(
                 "Refusing to write a PDF to the terminal: drop --no-save or redirect stdout to a file",
                 "ERROR",
@@ -541,9 +595,18 @@ def cli():
         print_status(f"--{exc}", "ERROR", True)
         sys.exit(1)
 
+    output_dir = merged.get("output_dir") or "summaries"
+    try:
+        load_prompt_template(merged["prompt_type"])
+        if not args.no_save:
+            Path(output_dir).mkdir(parents=True, exist_ok=True)
+    except (ConfigurationError, OSError) as exc:
+        print_status(str(exc), "ERROR", True)
+        sys.exit(1)
+
     if verbose:
         print_status("Video Summarizer CLI Started", "PROCESSING", verbose)
-        print_status(f"Output directory: {merged.get('output_dir')}", "INFO", verbose)
+        print_status(f"Output directory: {output_dir}", "INFO", verbose)
         print_status(f"Model: {merged.get('model')}", "INFO", verbose)
         print_status(f"Prompt type: {merged.get('prompt_type')}", "INFO", verbose)
         print_status(
@@ -555,11 +618,7 @@ def cli():
         print_status(f"Speed: {speed}x", "INFO", verbose)
 
     # Smart caption logic
-    transcription_was_provided = any("--transcription" in arg for arg in sys.argv)
-    explicit_transcription = transcription_was_provided and args.transcription in [
-        "Cloud Whisper",
-        "Local Whisper",
-    ]
+    explicit_transcription = args.transcription is not None
     smart_force_download = args.force_download or explicit_transcription
 
     if verbose and explicit_transcription and not args.force_download:
@@ -588,11 +647,12 @@ def cli():
         if process_url(
             source,
             base_config,
-            merged.get("output_dir", "summaries"),
+            output_dir,
             verbose,
             args.output_format,
             args.no_save,
             file_config.get("pdf"),
+            data_stdout,
         ):
             success_count += 1
 
@@ -610,8 +670,9 @@ def cli():
             )
     else:
         print_status(
-            f"Completed {success_count}/{len(args.source)} sources", "WARNING", verbose
+            f"Completed {success_count}/{len(args.source)} sources", "WARNING", True
         )
+    return success_count == len(args.source)
 
 
 if __name__ == "__main__":

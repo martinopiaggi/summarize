@@ -373,8 +373,9 @@ def test_cli_keeps_the_summary_as_markdown_when_layout_fails(tmp_path, monkeypat
     monkeypatch.setattr("summarizer.__main__.pdf_available", lambda: True)
     with patch("summarizer.__main__.main", return_value="Body"), patch(
         "summarizer.__main__.render_pdf", side_effect=PdfExportError("boom")
-    ):
+    ), pytest.raises(SystemExit) as exit_info:
         _run_cli(monkeypatch, *_summarize_args(tmp_path, "-f", "pdf"))
+    assert exit_info.value.code == 1  # the requested PDF does not exist
     [saved] = tmp_path.glob("abc_*.md")
     assert saved.read_text(encoding="utf-8").endswith("Body")
 
