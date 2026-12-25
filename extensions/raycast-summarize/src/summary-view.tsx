@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Action, ActionPanel, Clipboard, Detail, getPreferenceValues, Icon, showToast, Toast } from "@raycast/api";
 import { saveSummaryPdf } from "./pdf";
+import { extractSummaryMarkdown } from "./summary-markdown";
 
 interface Preferences {
   apiEndpoint: string;
@@ -20,18 +21,6 @@ interface SummarizeResponse {
   processing_time_seconds: number;
   error?: string;
   error_type?: string;
-}
-
-function normalizeForRaycast(text: string): string {
-  if (!text) return "";
-
-  let s = text.replace(/\r\n/g, "\n").trim();
-
-  s = s.replace(/\n{3,}/g, "\n\n");
-
-  s = s.replace(/([^\n])\n(?!\s|[-*+]\s|\d+\.\s|#{1,6}\s|`|>|~~~)/g, "$1\n\n");
-
-  return s;
 }
 
 type Source = { url: string } | { clipboard: true };
@@ -70,7 +59,7 @@ export default function SummaryView(props: Source) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             source,
-            output_format: "json",
+            output_format: "markdown",
             provider: provider || undefined,
             prompt_type: promptType || undefined,
             sidecar: sidecar && sidecar !== "default" ? sidecar : undefined,
@@ -85,17 +74,10 @@ export default function SummaryView(props: Source) {
         if (signal.aborted) return;
         if (!data.success) throw new Error(data.error || "Summarization failed");
 
-        // JSON responses wrap the original Markdown; keep it unmodified for PDF export.
-        let summary = data.summary;
-        if (data.format === "json") {
-          try {
-            summary = JSON.parse(data.summary).summary ?? data.summary;
-          } catch {
-            summary = data.summary;
-          }
-        }
+        // Display, Copy, Paste and PDF all use this same string.
+        const summary = extractSummaryMarkdown(data.summary, data.source);
         setResult({ ...data, summary });
-        setMarkdown(normalizeForRaycast(summary));
+        setMarkdown(summary);
       } catch (error) {
         if (signal.aborted) return;
         const message = error instanceof Error ? error.message : String(error);

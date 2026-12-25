@@ -40,7 +40,7 @@ You have two options:
 2. Run the **Summarize Clipboard** command in Raycast.
 3. The summary appears in a detail view.
 
-In both cases, use the action buttons (or ⌘C / ⌘V) to copy or paste the summary, or **Save as PDF** (⌘P / Ctrl+P) to save a printable PDF to Downloads and open it. Saving a PDF needs the `pdf` extra on the API server: `pip install -e ".[server,pdf]"`.
+The view, Copy, Paste and PDF all use the same original Markdown. Use the action buttons (or ⌘C / ⌘V) to copy or paste the summary, or **Save as PDF** (⌘P / Ctrl+P) to save a printable PDF to Downloads and open it. Saving a PDF needs the `pdf` extra on the API server: `pip install -e ".[server,pdf]"`.
 
 ## Development
 
@@ -50,4 +50,4 @@ npm install
 npm run dev
 ```
 
-Use `npm run build` to validate the extension before publishing or importing into Raycast.
+Run `npm test` (Node 22.18 or later) for the unit tests. Use `npm run build` to validate the extension before publishing or importing into Raycast.
