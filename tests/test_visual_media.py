@@ -3,11 +3,12 @@
 import json
 import shutil
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from summarizer import visual
+from summarizer import media_cache, reuse, visual
 from summarizer.exceptions import AudioProcessingError, VideoValidationError
 
 # Fixture commands use the original function so the runs fixture does not count them.
@@ -115,6 +116,27 @@ def test_unmodified_video_is_probed_once(tmp_path, runs):
     assert path == segments[0]["path"] == clip
     assert segments[0]["should_delete"] is False
     assert [cmd[0] for cmd in runs] == ["ffprobe"]
+
+
+@needs_ffmpeg
+def test_preparation_cache_respects_current_upload_suffix(tmp_path, runs):
+    clip = make_clip(tmp_path / "source.mp4", seconds=2)
+    profile = make_profile(visual_input_mode="upload", supported_mime_types={"video/mp4"})
+    config = {
+        "cache_scope": tmp_path.name, "cache_source_id": "same-bytes",
+        "type_of_source": "Local File", "output_dir": str(tmp_path),
+    }
+    try:
+        for name in ("a.mp4", "b.mov", "c.MOV"):
+            uploaded = shutil.copy(clip, tmp_path / name)
+            config["source_url_or_path"] = uploaded
+            with reuse.job(config), media_cache.segments(config, profile) as segments:
+                path = Path(segments[0]["path"])
+                assert path.is_file() and path.suffix == ".mp4"
+            Path(uploaded).unlink()
+        assert count(runs, "ffmpeg") == 1  # only the first MOV needs remuxing
+    finally:
+        reuse.clear_cache(config["cache_scope"], config)
 
 
 @needs_ffmpeg

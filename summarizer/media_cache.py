@@ -97,6 +97,9 @@ def segments(config, profile):
     else:
         source = reuse.media(config, "download", config.get("use_proxy", False), lambda: _download(config))
     identity = (source.version, preparation_key(config, profile))
-    prepared = reuse.media(config, "prepared video", identity, lambda: _prepare(source.path, profile, config))
+    # Passthrough depends on the upload's suffix even when the bytes (and thus
+    # the analysis identity) are the same as a previous upload.
+    key = (identity, Path(source.path).suffix.lower())
+    prepared = reuse.media(config, "prepared video", key, lambda: _prepare(source.path, profile, config))
     # Hold both owners while the job runs, even if a concurrent Clear evicts them.
     yield [dict(item, path=item["path"] or source.path, version=identity) for item in prepared.segments]
