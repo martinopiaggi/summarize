@@ -296,14 +296,13 @@ class TestLiteLLMConfig:
         result = get_api_key({"base_url": "litellm", "api_key": "sk-real"})
         assert result == "sk-real"
 
-    def test_non_litellm_base_url_uses_original_path(self):
+    def test_non_litellm_base_url_uses_original_path(self, monkeypatch):
         from summarizer.api import process_chunk
 
         config = {**LITELLM_CONFIG, "base_url": "https://api.openai.com/v1"}
-        # This should NOT use litellm path (would fail without aiohttp mock)
-        # We just verify litellm.acompletion is NOT called
-        try:
-            asyncio.run(process_chunk("Hello", TEMPLATE, config))
-        except Exception:
-            pass  # Expected to fail without aiohttp mock
+        chat = AsyncMock(return_value="chat summary")
+        monkeypatch.setattr("summarizer.api.request_chat", chat)
+        assert asyncio.run(process_chunk("Hello", TEMPLATE, config)) == "chat summary"
+        chat.assert_awaited_once()
+        assert chat.await_args.args[0] == config
         _fake_litellm.acompletion.assert_not_called()
