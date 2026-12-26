@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
+from summarizer import reuse
 from summarizer.api import process_chunks
 from summarizer.api_utils import build_runtime_config
 from summarizer.config import get_api_key
@@ -51,6 +52,27 @@ def test_bypass_does_not_call_jev(override):
         result = asyncio.run(prefilter_chunks(chunks, {**CONFIG, **override}))
     assert result is chunks
     score.assert_not_called()
+
+
+@pytest.mark.parametrize("error", [aiohttp.ClientPayloadError(), aiohttp.ClientConnectionError()])
+def test_lost_scoring_body_requires_refresh(tmp_path, error):
+    cfg = dict(CONFIG, output_dir=str(tmp_path), cache_scope=tmp_path.name, source_url_or_path="test")
+    chunks = [("", "One sentence.")]
+    response = MagicMock(status=200)
+    response.json = AsyncMock(side_effect=[error, {"answers": {"keep_0": {"type": "noul", "noul": 0.1}}}])
+
+    def run(**options):
+        job = dict(cfg, **options)
+        with reuse.job(job):
+            return asyncio.run(prefilter_chunks(chunks, job))
+
+    with patch.object(aiohttp.ClientSession, "post") as post:
+        post.return_value.__aenter__.return_value = response
+        assert run() == run() == run(regenerate=True) == chunks
+        assert post.call_count == 1
+        assert run(refresh=True) == []
+        assert post.call_count == 2
+    reuse.clear_cache(cfg["cache_scope"], cfg)
 
 
 def test_custom_grammar_template_bypasses():

@@ -354,7 +354,9 @@ async def prefilter_chunks(chunks, config, template=""):
                                     raise
                                 except asyncio.TimeoutError:
                                     raise UncertainRequest("JEV request timed out") from None
-                                except aiohttp.ServerDisconnectedError:
+                                except aiohttp.ClientConnectorError:
+                                    raise  # The connection never opened.
+                                except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError):
                                     raise UncertainRequest("JEV response lost") from None
 
                         return await scoring(config, provider, payload, send)
