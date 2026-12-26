@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .config import DEFAULT_CONFIG
-from .exceptions import UncertainRequest
+from .exceptions import APIError, UncertainRequest
 from .progress import print_status
 
 logger = logging.getLogger(__name__)
@@ -92,6 +92,12 @@ def _root(config):
     )
 
 
+def _checkpoint(config, key):
+    if config.get("cache_results_persist"):
+        return _root(config) / f"{config['_reuse_run']}-{key}.json"
+    return None
+
+
 def _forget(config, source=None):
     scope = config["cache_scope"]
     with _lock:
@@ -147,7 +153,7 @@ def _budget(config):
 
 
 @contextmanager
-def _claim(config, layer, identity, replace=False):
+def _claim(config, layer, identity, *, replace=False, path=None):
     key = (config["cache_scope"], config["_reuse_run"], layer, digest(identity))
     with _lock:
         # A job invalidated while it was running can finish, but not join or overwrite newer work.
@@ -165,6 +171,12 @@ def _claim(config, layer, identity, replace=False):
         elif owner:
             future = Future()
             if not stale:
+                if replace and path is not None:
+                    # Even a failed replacement must retire the previous answer.
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        raise APIError("Could not invalidate the previous analysis checkpoint") from exc
                 _pending[key] = future
 
     def publish(value, size, lifetime=None, checkpoint=None):
@@ -287,19 +299,17 @@ async def analysis(config, identity, produce):
         identity,
     )
     replace = config.get("regenerate", False)
-    with _claim(config, "analysis", key, replace) as (future, publish):
+    path = _checkpoint(config, key)
+    with _claim(config, "analysis", key, replace=replace, path=path) as (future, publish):
         if not publish:
             return _answer(await asyncio.shield(asyncio.wrap_future(future)))
         ttl = config.get("cache_ttl_seconds", DEFAULT_CONFIG["cache_ttl_seconds"])
-        path = None
-        if config.get("cache_results_persist"):
-            path = _root(config) / f"{config['_reuse_run']}-{key}.json"
-            if not replace and not config.get("refresh"):
-                cached, remaining = await asyncio.to_thread(_load, path, ttl)
-                if cached is not None:
-                    publish(cached, 1 if cached is _UNCERTAIN else max(1, len(cached.encode())), remaining)
-                    print_status("Reusing saved analysis", "INFO", config.get("verbose", False))
-                    return _answer(cached)
+        if path and not replace and not config.get("refresh"):
+            cached, remaining = await asyncio.to_thread(_load, path, ttl)
+            if cached is not None:
+                publish(cached, 1 if cached is _UNCERTAIN else max(1, len(cached.encode())), remaining)
+                print_status("Reusing saved analysis", "INFO", config.get("verbose", False))
+                return _answer(cached)
         try:
             answer = await produce()
             size = len(answer.encode())

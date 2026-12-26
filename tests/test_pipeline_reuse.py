@@ -231,6 +231,23 @@ def test_text_sections_resume_persist_and_expire(config, tmp_path, monkeypatch):
     assert not list(tmp_path.rglob("*.json"))
 
 
+@pytest.mark.parametrize("cold_start", [False, True])
+def test_failed_regeneration_never_revives_the_previous_answer(config, monkeypatch, cold_start):
+    config.update(visual=False, cache_results_persist=True, parallel_api_calls=1)
+    monkeypatch.setattr(core, "get_transcript", lambda job: "source")
+    monkeypatch.setattr(core, "extract_and_clean_chunks", lambda *a: [("", "A"), ("", "B")])
+    send = AsyncMock(side_effect=["A0", "B0", "A1", IncompleteSection("cut"), "B1"])
+    monkeypatch.setattr(api, "process_chunk", send)
+    assert core.main(config) == "A0\n\nB0"
+    retry = dict(config, regenerate=True)
+    assert "cut" in core.main(retry) and retry["incomplete"]
+    if cold_start:
+        monkeypatch.setattr(reuse, "_entries", reuse.OrderedDict())
+        monkeypatch.setattr(reuse, "_used", 0)
+    assert core.main(config) == "A1\n\nB1" and not config["incomplete"]
+    assert send.await_count == 5
+
+
 def test_uncertain_generation_requires_explicit_replay(config, monkeypatch):
     config.update(visual=False, cache_results_persist=True)
     monkeypatch.setattr(core, "get_transcript", lambda job: "source")
