@@ -1,5 +1,6 @@
 """Whole-page Streamlit behavior: control state, reuse options, upload identity and history."""
 
+import asyncio
 import sys
 import threading
 from datetime import datetime
@@ -12,6 +13,7 @@ pytest.importorskip("streamlit")
 
 from streamlit.testing.v1 import AppTest
 
+from summarizer import reuse, transcript_cache
 from summarizer.api_utils import url_source_type
 from summarizer.pdf import parse_saved_summary
 from webapp.history import load_history_from_disk, save_summary_to_disk
@@ -56,8 +58,8 @@ def _check(app, label):
     return next((box for box in app.checkbox if box.label == label), None)
 
 
-def _run_url(app):
-    next(box for box in app.text_input if box.label == "Video URL").set_value(URL)
+def _run_url(app, url=URL):
+    next(box for box in app.text_input if box.label == "Video URL").set_value(url)
     app.button(key="run_url").click().run()
     assert not app.exception
     return app
@@ -221,6 +223,76 @@ def test_clear_saved_work_only_clears_this_session(page, monkeypatch):
     assert not app.exception
     assert cleared == [page.run.call_args.args[0]["cache_scope"]]
     assert app.session_state.current_summary == "The summary"
+
+
+def test_clear_saved_work_covers_all_session_roots(page, tmp_path, monkeypatch):
+    monkeypatch.delenv("SUMMARIZER_CACHE_DIR", raising=False)
+    generated = []
+
+    def save(config, status):
+        async def generate():
+            generated.append(config["source_url_or_path"])
+            return f"Summary {len(generated)}"
+
+        transcript_cache.put_cached_transcript(config, "A transcript")
+        with reuse.job(config):
+            return asyncio.run(reuse.analysis(config, "section", generate))
+
+    def configure(root, transcript_dir=None):
+        settings = f"{CONFIG}  output-dir: {root}\n  cache-results-persist: true\n  cache-transcript-persist: true\n"
+        if transcript_dir:
+            settings += f"  cache-transcript-dir: {transcript_dir}\n"
+        page.config.write_text(settings, encoding="utf-8")
+
+    def cache_files():
+        return set(tmp_path.rglob("*.json")) | set(tmp_path.rglob("*.txt"))
+
+    page.run.side_effect = save
+    first, second = tmp_path / "first", tmp_path / "second"
+    configure(first)
+    other = _run_url(page.open())
+    preserved = cache_files()
+    assert len(preserved) == 2
+    history = first / "history.md"
+    history.write_text("Saved summary", encoding="utf-8")
+    app = _run_url(page.open())
+    configure(second, tmp_path / "custom-one")
+    _run_url(app, URL + "-2")
+    configure(second, tmp_path / "custom-two")
+    _run_url(app, URL + "-3")
+    monkeypatch.setenv("SUMMARIZER_CACHE_DIR", str(tmp_path / "env-transcripts"))
+    configure(second)
+    _run_url(app, URL + "-4")
+    assert len(cache_files() - preserved) == 8
+    app.button(key="clear_saved_work").click().run()
+    assert not app.exception and not app.error
+    assert cache_files() == preserved
+    assert history.read_text(encoding="utf-8") == "Saved summary"
+    assert len(app.session_state.history) == 4
+
+    monkeypatch.delenv("SUMMARIZER_CACHE_DIR")
+    configure(first)
+    _run_url(app)
+    assert app.session_state.current_summary == "Summary 6"
+    _run_url(other)
+    assert other.session_state.current_summary == "Summary 1"
+    for session in (app, other):
+        session.button(key="clear_saved_work").click().run()
+
+
+def test_clear_saved_work_continues_after_failure_and_retries(page, tmp_path):
+    app = page.open()
+    for root in (tmp_path / "one", tmp_path / "two"):
+        page.config.write_text(f"{CONFIG}  output-dir: {root}\n", encoding="utf-8")
+        _run_url(app)
+    with patch("summarizer.reuse.clear_cache", side_effect=[OSError("read-only"), None, None]) as clear:
+        app.button(key="clear_saved_work").click().run()
+        assert clear.call_count == 2
+        assert "read-only" in app.error[0].value
+        assert not app.toast
+        app.button(key="clear_saved_work").click().run()
+        assert not app.error and app.toast[0].value == "Saved work cleared."
+        assert clear.call_count == 3 and clear.call_args == clear.call_args_list[0]
 
 
 def test_incomplete_result_is_flagged(page):

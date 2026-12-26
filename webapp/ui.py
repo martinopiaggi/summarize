@@ -161,14 +161,35 @@ def _run_note(sidebar, source="", source_type=None):
     return " · ".join(part for part in parts if part)
 
 
+def _remember_cache_location(config):
+    # Freeze paths at run time: defaults and the environment can change before Clear.
+    output = Path(config.get("output_dir") or "summaries").absolute()
+    transcripts = config.get("cache_transcript_dir") or os.getenv("SUMMARIZER_CACHE_DIR", "").strip()
+    if not transcripts and config.get("cache_transcript_persist"):
+        transcripts = output / ".cache" / "transcripts"
+    location = {
+        "output_dir": output,
+        "cache_transcript_dir": Path(transcripts).absolute() if transcripts else None,
+        "cache_transcript_persist": bool(transcripts),
+    }
+    locations = st.session_state.setdefault("cache_locations", [])
+    if location not in locations:
+        locations.append(location)
+
+
 def _clear_saved_work():
     from summarizer.reuse import clear_cache
 
-    try:
-        clear_cache(cache_scope(), st.session_state.get("cache_settings"))
-    except OSError as exc:
-        st.error(f"Could not clear the cache: {exc}")
-    else:
+    scope = cache_scope()
+    failed = []
+    for location in st.session_state.get("cache_locations", []):
+        try:
+            clear_cache(scope, location)
+        except OSError as exc:
+            failed.append(location)
+            st.error(f"Could not clear all saved work: {exc}. Use Clear saved work to retry.")
+    st.session_state["cache_locations"] = failed
+    if not failed:
         st.toast("Saved work cleared.")
 
 
@@ -445,9 +466,7 @@ def _start_job(
         raise RuntimeError("A summarization is already running.")
     config = job_config(source, source_type, force_download, sidebar, file_config)
     config["cache_scope"] = cache_scope()
-    st.session_state["cache_settings"] = {
-        key: config.get(key) for key in ("output_dir", "cache_transcript_persist", "cache_transcript_dir")
-    }
+    _remember_cache_location(config)
     if source_id:
         config["cache_source_id"] = source_id
     job = SummarizeJob(
