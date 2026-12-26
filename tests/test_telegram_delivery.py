@@ -8,7 +8,7 @@ import requests
 import yaml
 from urllib3.exceptions import NewConnectionError, MaxRetryError
 
-from summarizer import core, reuse, transcript_cache, visual_api
+from summarizer import core, reuse, transcript_cache, transcription, visual_api
 from test_visual_media import make_clip, needs_ffmpeg
 from summarizer.exceptions import SummarizerError
 from summarizer.pdf import parse_saved_summary
@@ -273,10 +273,11 @@ def test_old_restyle_does_not_replace_the_current_transcript(tmp_path, config_pa
     if upload:
         source = {"text": None, "voice": {"file_id": "file", "file_unique_id": "id", "file_size": 5}}
     versions = iter(["A", "B"])
+    monkeypatch.setattr(transcription, "_fetch_transcript", lambda config: next(versions))
     seen, configs = [], []
 
     def summarize(config):
-        transcript, _, _ = transcript_cache.get_or_produce_transcript(config, lambda: next(versions))
+        transcript = transcription.get_transcript(config)
         seen.append(transcript)
         configs.append(dict(config))
         return f"Summary of {transcript}"
@@ -291,10 +292,12 @@ def test_old_restyle_does_not_replace_the_current_transcript(tmp_path, config_pa
     styled = last_result(bot)
     assert styled.transcript == "A" and styled.job.source == original.job.source
     assert styled.config["cache_source_id"] == original.config["cache_source_id"]
+    assert "_retained_transcript" not in styled.config
+    assert reuse.source_id(configs[2]) == reuse.source_id(configs[0])
     if not upload:
         assert configs[2]["source_url_or_path"] == VIDEO
-        assert reuse.source_id(configs[2]) == reuse.source_id(configs[0])
     if persist:
+        assert [p.read_text() for p in (tmp_path / "transcripts").glob("*.txt")] == ["B"]
         transcript_cache.clear_cache()  # prove the next job gets B from disk
     run(bot, **source)
     assert seen == ["A", "B", "A", "B"]

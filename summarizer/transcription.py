@@ -279,6 +279,9 @@ def get_transcript(config: dict) -> str:
     simultaneous requests for the same one share a single fetch. ``refresh``
     fetches again and replaces the stored transcript.
     """
+    # A restyle must use its result's exact snapshot, without rolling the source cache back.
+    if snapshot := config.get("_retained_transcript"):
+        return snapshot
     if not config.get("cache_transcript", True):
         return _fetch_transcript(config)
 

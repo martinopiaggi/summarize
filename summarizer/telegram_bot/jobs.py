@@ -26,7 +26,7 @@ from ..exceptions import SummarizerError
 from ..output import save_output, saved_markdown
 from ..pdf import render_pdf
 from ..progress import clear_progress_callback, set_progress_callback
-from ..transcript_cache import get_cached_transcript, put_cached_transcript
+from ..transcript_cache import get_cached_transcript
 from .api import TelegramAPI, TelegramError
 from .formatting import Footer, build_footer, prepare_markdown
 from .options import BotOptions, ensure_private_dir
@@ -424,14 +424,9 @@ class JobRunner:
             if job.source.kind != "url":  # the path is new for every job, the identity is not
                 config["cache_source_id"] = job.source.local_name()
             kept_config = without_credentials(config)
-            if original and original.transcript and config.get("cache_transcript", True):
-                if get_cached_transcript(config)[0] != original.transcript:
-                    # Never publish a retained snapshot as the current transcript.
-                    # An explicit URL ID is distinct from a URL in the transcript
-                    # cache, but keeps the same source identity for analysis reuse.
-                    config["cache_source_id"] = job.source.url or f"restyle:{job.source.local_name()}"
-                    self._check_interrupted(job)
-                    put_cached_transcript(config, original.transcript)
+            transcript = original.transcript if original and config.get("cache_transcript", True) else None
+            if transcript:
+                config["_retained_transcript"] = transcript
 
             reporter.set_title(
                 [job.describe(), f"{config.get('prompt_type')} · {short_model(config.get('model'))}"
@@ -444,7 +439,7 @@ class JobRunner:
                     return location
 
                 config["_download_video"] = download_video
-            elif job.source.kind != "url":
+            elif job.source.kind != "url" and not transcript:
                 self._materialize(job, config, reporter)
 
             set_progress_callback(reporter.progress)
@@ -457,8 +452,7 @@ class JobRunner:
             finally:
                 clear_progress_callback()
 
-            transcript = None
-            if not config.get("visual") and config.get("cache_transcript", True):
+            if not transcript and not config.get("visual") and config.get("cache_transcript", True):
                 transcript = get_cached_transcript({**config, "refresh": False})[0]
             result = Result(
                 id=secrets.token_hex(4),
