@@ -396,6 +396,83 @@ def stop_polling_after(api, updates, before_stop=lambda: None):
     api.call = poll
 
 
+def test_shutdown_does_not_confirm_a_job_still_sending_its_initial_status(tmp_path, config_path):
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    api.failures["sendMessage"] = KeyboardInterrupt()
+    stop_polling_after(api, [{"update_id": 5, "message": message(VIDEO)}])
+    with pytest.raises(KeyboardInterrupt):
+        bot.run_forever()
+    assert not api.sent("getUpdates") and not core.configs and not bot.journal.load()
+
+
+@pytest.mark.parametrize("prefix", ["", "/s "])
+def test_redelivery_only_dispatches_unaccepted_links(tmp_path, config_path, prefix):
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    second = "https://youtu.be/second"
+    update = {"update_id": 5, "message": message(f"{prefix}{VIDEO} {second}")}
+    stop_polling_after(api, [{"update_id": 4, "message": message("/help")}, update])
+    bot.queue.start = lambda: None
+    send = bot.sender.send_plain
+
+    def interrupt_second_status(chat_id, text, **kwargs):
+        if "second" in text:
+            bot.queue.run_pending()  # the first job even finished before shutdown
+            raise KeyboardInterrupt
+        return send(chat_id, text, **kwargs)
+
+    bot.sender.send_plain = interrupt_second_status
+    with pytest.raises(KeyboardInterrupt):
+        bot.run_forever()
+    assert api.sent("getUpdates") == [{"offset": 5, "limit": 1, "timeout": 0}]
+    assert [c["source_url_or_path"] for c in core.configs] == [VIDEO]
+    assert VIDEO not in bot.journal.path.read_text()
+
+    restarted, api = make_bot(tmp_path, config_path, core=core)
+    restarted.queue.start = lambda: None
+    stop_polling_after(api, [update], restarted.queue.run_pending)
+    with pytest.raises(KeyboardInterrupt):
+        restarted.run_forever()
+    assert [c["source_url_or_path"] for c in core.configs] == [VIDEO, second]
+    assert api.sent("getUpdates") == [{"offset": 6, "limit": 1, "timeout": 0}]
+
+
+def test_failed_shutdown_confirmation_keeps_receipts_after_reporting_queued_jobs(tmp_path, config_path):
+    core = FakeCore()
+    update = {"update_id": 5, "message": message(VIDEO)}
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    bot.queue.start = lambda: None
+    api.failures["getUpdates"] = TIMEOUT
+    stop_polling_after(api, [update])
+    with pytest.raises(KeyboardInterrupt):
+        bot.run_forever()
+    assert "Not started" in api.sent("editMessageText")[-1]["text"]
+
+    restarted, api = make_bot(tmp_path, config_path, core=core)
+    restarted.queue.start = lambda: None
+    stop_polling_after(api, [update], restarted.queue.run_pending)
+    with pytest.raises(KeyboardInterrupt):
+        restarted.run_forever()
+    assert not core.configs and not api.sent("sendMessage")
+    assert json.loads(restarted.journal.path.read_text())["accepted"] == {}
+
+
+def test_journal_write_failure_neither_runs_nor_confirms_job(tmp_path, config_path, monkeypatch):
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    bot.queue.start = lambda: None
+    stop_polling_after(api, [{"update_id": 5, "message": message(VIDEO)}], bot.queue.run_pending)
+
+    def disk_full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("summarizer.telegram_bot.store.os.replace", disk_full)
+    with pytest.raises(SummarizerError):
+        bot.run_forever()
+    assert not api.sent("getUpdates") and not core.configs and not bot.journal.load()
+
+
 def test_shutdown_reports_running_and_queued_jobs(tmp_path, config_path):
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
 

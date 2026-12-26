@@ -12,7 +12,7 @@ import os
 import re
 import threading
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +94,9 @@ class JobJournal:
         self.path = Path(path)
         self._lock = threading.Lock()
         self._jobs: Dict[str, Dict[str, Any]] = {}
+        # Update ID -> last accepted source number. Jobs can finish and disappear
+        # before the rest of their update is dispatched or confirmed by Telegram.
+        self._accepted: Dict[str, int] = {}
 
     def load(self) -> Dict[str, Dict[str, Any]]:
         """Entries left behind by the previous run, by job ID."""
@@ -108,6 +111,12 @@ class JobJournal:
         if not isinstance(jobs, dict):
             return {}
         with self._lock:
+            accepted = raw.get("accepted")
+            if isinstance(accepted, dict):
+                self._accepted = {
+                    key: number for key, number in accepted.items()
+                    if key.isdecimal() and isinstance(number, int) and number > 0
+                }
             self._jobs = {
                 job_id: entry
                 for job_id, entry in jobs.items()
@@ -115,10 +124,36 @@ class JobJournal:
             }
             return dict(self._jobs)
 
-    def put(self, job_id: str, entry: Dict[str, Any]) -> None:
+    def accepted(self, update_id: int, source_number: int) -> bool:
         with self._lock:
-            self._jobs[job_id] = entry
-            self._save()
+            return source_number <= self._accepted.get(str(update_id), 0)
+
+    def confirm(self, offset: Optional[int]) -> None:
+        """Forget receipts only after Telegram accepts the offset."""
+        if offset is None:
+            return
+        with self._lock:
+            confirmed = [key for key in self._accepted if int(key) < offset]
+            for key in confirmed:
+                del self._accepted[key]
+            if confirmed:
+                self._save()
+
+    def put(
+        self, job_id: str, entry: Dict[str, Any], update_id: Optional[int] = None, source_number: int = 0
+    ) -> None:
+        with self._lock:
+            if update_id is None:
+                self._jobs[job_id] = entry
+                self._save()
+                return
+            # Publish the receipt and the interruption record in one atomic write,
+            # before the worker can take the job. Do not accept it on write failure.
+            jobs = {**self._jobs, job_id: entry}
+            accepted = {**self._accepted, str(update_id): source_number}
+            if not _write_json(self.path, {"version": 1, "jobs": jobs, "accepted": accepted}, "the job journal"):
+                raise OSError("Could not record the Telegram job")
+            self._jobs, self._accepted = jobs, accepted
 
     def remove(self, job_id: str) -> None:
         with self._lock:
@@ -126,14 +161,16 @@ class JobJournal:
                 self._save()
 
     def _save(self) -> None:
-        _write_json(self.path, {"version": 1, "jobs": self._jobs}, "the job journal")
+        _write_json(self.path, {"version": 1, "jobs": self._jobs, "accepted": self._accepted}, "the job journal")
 
 
-def _write_json(path: Path, data: Dict[str, Any], what: str) -> None:
+def _write_json(path: Path, data: Dict[str, Any], what: str) -> bool:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, path)
+        return True
     except OSError as exc:
         logger.warning("Could not save %s to %s: %s", what, path, exc)
+        return False

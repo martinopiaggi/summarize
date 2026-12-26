@@ -90,6 +90,8 @@ class SummarizeBot:
         self._unauthorized_seen: Dict[int, float] = {}
         self._stop = threading.Event()
         self._greeted: Dict[int, float] = {}
+        self._poll_update_id: Optional[int] = None
+        self._source_number = 0
 
     # ── lifecycle ──
 
@@ -165,10 +167,14 @@ class SummarizeBot:
                     failures += 1
                     self._stop.wait(min(5 * failures, 30) if exc.error_code != 409 else 10)
                     continue
+                self.journal.confirm(offset)
                 for update in updates or []:
-                    offset = update["update_id"] + 1
+                    self._poll_update_id = update["update_id"]
+                    self._source_number = 0
                     self.handle_update(update)
+                    offset = self._poll_update_id + 1
         finally:
+            self._poll_update_id = None
             self._shut_down(offset)
 
     def stop(self) -> None:
@@ -185,6 +191,7 @@ class SummarizeBot:
                     "getUpdates", {"offset": offset, "limit": 1, "timeout": 0},
                     timeout=SHUTDOWN_REQUEST_TIMEOUT, retries=0,
                 )
+                self.journal.confirm(offset)
             except TelegramError as exc:
                 logger.warning("Could not confirm the last updates: %s", exc.description)
         delivering = False
@@ -223,8 +230,11 @@ class SummarizeBot:
                 self.handle_callback(update["callback_query"])
             elif "my_chat_member" in update:
                 self.handle_membership(update["my_chat_member"])
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed to handle update %s", update.get("update_id"))
+            if self._poll_update_id is not None and self._source_number:
+                # Stop polling rather than confirming a partially dispatched job.
+                raise SummarizerError(f"Could not dispatch Telegram update {self._poll_update_id}") from exc
 
     def handle_message(self, message: Dict[str, Any]) -> None:
         user = message.get("from") or {}
@@ -386,6 +396,10 @@ class SummarizeBot:
         restyle_of: Optional[Result] = None,
         prompt_type: str = "",
     ) -> Optional[Job]:
+        if self._poll_update_id is not None:
+            self._source_number += 1
+            if self.journal.accepted(self._poll_update_id, self._source_number):
+                return None
         chat_id, user_id = message["chat"]["id"], (message.get("from") or {}).get("id")
         if source.kind == "file" and source.file_size > self.options.max_file_bytes:
             self._reply(message, esc(too_big_message(source.file_size, self.options)))
@@ -416,7 +430,7 @@ class SummarizeBot:
             job.status_message_id = sent[0].get("message_id") if sent else None
         except TelegramError as exc:
             logger.warning("Could not send status message: %s", exc.description)
-        self.journal.put(job.id, job.journal_entry())
+        self.journal.put(job.id, job.journal_entry(), self._poll_update_id, self._source_number)
         self.queue.submit(job)
         return job
 
