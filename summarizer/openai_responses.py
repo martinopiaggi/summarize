@@ -28,7 +28,7 @@ def _code(value: object) -> str:
     return "unknown"
 
 
-async def read_json(response: aiohttp.ClientResponse) -> dict:
+async def read_json(response: aiohttp.ClientResponse, *, generation: bool = True) -> dict:
     try:
         data = await response.json()
     except (aiohttp.ContentTypeError, ValueError):
@@ -38,7 +38,7 @@ async def read_json(response: aiohttp.ClientResponse) -> dict:
         error = error if isinstance(error, dict) else {}
         code = _code(error.get("code") or error.get("type"))
         message = f"OpenAI {response.url.path} HTTP {response.status}: {code}"
-        if response.status in (408, 504):
+        if generation and response.status in (408, 504):
             raise UncertainRequest(message)
         if response.status in (401, 402, 403) or (
             response.status == 404 and code != "file_not_found"

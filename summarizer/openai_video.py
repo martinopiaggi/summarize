@@ -236,7 +236,7 @@ async def _upload_video(
             async with session.post(
                 f"{BASE_URL}/files", data=form, proxy=proxy, allow_redirects=False
             ) as response:
-                file_id = (await read_json(response)).get("id")
+                file_id = (await read_json(response, generation=False)).get("id")
         except asyncio.TimeoutError:
             raise OpenAIError("OpenAI video upload timed out") from None
         except aiohttp.ClientError as exc:
@@ -251,7 +251,7 @@ async def _delete_video(session: aiohttp.ClientSession, file_id: str, proxy: str
         async with session.delete(
             f"{BASE_URL}/files/{file_id}", proxy=proxy, timeout=30, allow_redirects=False
         ) as response:
-            if response.status != 404 and not (await read_json(response)).get("deleted"):
+            if response.status != 404 and not (await read_json(response, generation=False)).get("deleted"):
                 raise APIError("Deletion not confirmed")
     except (APIError, aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
         logger.warning("Could not delete OpenAI file (one-hour expiry): %s", type(exc).__name__)

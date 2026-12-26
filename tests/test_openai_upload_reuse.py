@@ -6,8 +6,8 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from summarizer import openai_video
-from summarizer.exceptions import APIError, ConfigurationError
+from summarizer import openai_video, reuse
+from summarizer.exceptions import APIError, ConfigurationError, UncertainRequest
 
 TTL = 3600
 
@@ -229,6 +229,48 @@ def test_other_failures_are_not_replayed(run, status, body, message):
         assert len(fake.expiries) == 1
 
     run(scenario)
+
+
+@pytest.mark.parametrize("status", [408, 504])
+@pytest.mark.parametrize("ttl", [0, TTL])
+def test_only_generation_timeouts_block_ordinary_resume(run, clip, tmp_path, status, ttl):
+    config = {
+        "cache_scope": str(tmp_path),
+        "source_url_or_path": str(clip),
+        "output_dir": str(tmp_path),
+        "cache_results_persist": True,
+    }
+
+    async def scenario(fake, summarize):
+        async def submit():
+            return await summarize(cache_scope=config["cache_scope"], openai_upload_ttl_seconds=ttl)
+
+        async def job():
+            with reuse.job(config):
+                return await reuse.analysis(config, "segment", submit)
+
+        fake.upload_status = status
+        with pytest.raises(APIError, match=f"/files HTTP {status}"):
+            await job()
+        assert len(fake.expiries) == 1 and not fake.used
+
+        fake.upload_status = 200
+        fake.errors = [(status, {})]
+        for _ in range(2):
+            with pytest.raises(UncertainRequest, match="may have been billed"):
+                await job()
+            assert len(fake.expiries) == 2 and fake.used == ["file-2"]
+        assert fake.deleted == ([] if ttl else ["file-2"])
+
+        config["regenerate"] = True
+        expected_file = "file-2" if ttl else "file-3"
+        assert await job() == f"Summary of {expected_file}"
+        assert fake.used == ["file-2", expected_file]
+
+    try:
+        run(scenario)
+    finally:
+        reuse.clear_cache(config["cache_scope"], config)
 
 
 def test_unknown_response_outcome_is_not_replayed(run, monkeypatch):
