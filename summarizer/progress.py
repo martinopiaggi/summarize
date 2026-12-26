@@ -8,12 +8,22 @@ from typing import Callable, Optional
 _callback_local = threading.local()
 
 
-def set_progress_callback(fn: Callable[[str, str], None]) -> None:
+def set_progress_callback(
+    fn: Callable[[str, str], None], *, check_interrupted: Optional[Callable[[], None]] = None
+) -> None:
     _callback_local.fn = fn
+    _callback_local.check_interrupted = check_interrupted
 
 
 def clear_progress_callback() -> None:
     _callback_local.fn = None
+    _callback_local.check_interrupted = None
+
+
+def check_interrupted() -> None:
+    # A worker may have been stopped during acquisition, encoding, or retry backoff.
+    if check := getattr(_callback_local, "check_interrupted", None):
+        check()
 
 
 class ProgressSpinner:

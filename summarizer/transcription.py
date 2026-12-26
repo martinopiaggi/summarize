@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from .config import API_PROVIDERS, parse_speed
 from .exceptions import TranscriptError, APIKeyError, SummarizerError
-from .progress import ProgressSpinner, print_status
+from .progress import ProgressSpinner, check_interrupted, print_status
 from .handlers import prepare_file_audio, shared_link_type
 from .downloaders import DownloadManager, is_youtube_url
 from .proxy import get_youtube_transcript_proxy_config
@@ -322,6 +322,7 @@ def _fetch_transcript(config: dict) -> str:
 
     errors = []
     for label, fetch in sources:
+        check_interrupted()
         try:
             return fetch()
         except SummarizerError as exc:
@@ -419,4 +420,5 @@ def _fetch_local_transcript(config: dict) -> str:
         else:
             raise TranscriptError(f"Unknown source type: {source_type}")
 
+        check_interrupted()
         return transcribe_audio(audio_path, transcription_method, verbose, whisper_model, language)

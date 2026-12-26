@@ -21,7 +21,7 @@ from .openai_responses import (
     read_json,
     request_summary,
 )
-from .progress import print_status
+from .progress import check_interrupted, print_status
 from .proxy import get_proxy_url, should_proxy_url
 
 logger = logging.getLogger(__name__)
@@ -232,6 +232,7 @@ async def _upload_video(
     form.add_field("expires_after[seconds]", str(expires_after))
     with await asyncio.to_thread(path.open, "rb") as video:
         form.add_field("file", video, filename="video.mp4", content_type="video/mp4")
+        check_interrupted()
         try:
             async with session.post(
                 f"{BASE_URL}/files", data=form, proxy=proxy, allow_redirects=False

@@ -21,7 +21,7 @@ from .exceptions import (
     UncertainRequest,
 )
 from .openai_responses import request_summary, uses_responses
-from .progress import ProgressBar, SimpleProgress, print_status
+from .progress import ProgressBar, SimpleProgress, check_interrupted, print_status
 from .proxy import get_proxy_url, should_proxy_url
 from .sections import Sections
 
@@ -163,6 +163,7 @@ async def _process_chunk_litellm(
         kwargs["api_key"] = api_key
 
     for attempt in range(1, max_retries + 1):
+        check_interrupted()
         try:
             response = await litellm.acompletion(**kwargs)
             break

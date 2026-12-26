@@ -394,7 +394,7 @@ class JobRunner:
     def _check_interrupted(self, job: Job) -> None:
         with self._stage_lock:
             if job.stage == "interrupted":
-                raise SummarizerError("Job interrupted during preparation")
+                raise SummarizerError("Job interrupted")
 
     # ── generation ──
 
@@ -442,7 +442,7 @@ class JobRunner:
             elif job.source.kind != "url" and not transcript:
                 self._materialize(job, config, reporter)
 
-            set_progress_callback(reporter.progress)
+            set_progress_callback(reporter.progress, check_interrupted=lambda: self._check_interrupted(job))
             try:
                 # Commit to execution under the same lock as interrupt(), after
                 # all blocking preparation. Never hold the lock over a provider call.

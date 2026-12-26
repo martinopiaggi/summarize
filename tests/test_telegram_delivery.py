@@ -2,7 +2,9 @@
 
 import json
 import threading
+from unittest.mock import patch
 
+import aiohttp
 import pytest
 import requests
 import yaml
@@ -552,6 +554,23 @@ def test_interrupt_during_preparation_prevents_new_work(tmp_path, config_path, p
     assert not core.configs and not api.sent("sendRichMessage")
     assert len(api.sent("download")) == (1 if pause == "download" else 0)
     assert not bot.runner.job_dir(job.id).exists()
+
+
+def test_interrupt_during_core_acquisition_prevents_inference(tmp_path, config_path, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "fake-key")
+    bot, api = make_bot(tmp_path, config_path, core=core.main)
+    bot.handle_update({"update_id": 5, "message": message(VIDEO)})
+    job = bot.queue.snapshot()[1][0]
+
+    def acquire(config):
+        assert bot.runner.interrupt(job)
+        return "Fresh transcript from a request that was already running."
+
+    monkeypatch.setattr(core, "get_transcript", acquire)
+    with patch.object(aiohttp.ClientSession, "post", side_effect=AssertionError("unexpected inference")) as post:
+        bot.queue.run_pending()
+        assert job.stage == "interrupted" and not api.sent("sendRichMessage")
+        post.assert_not_called()
 
 
 def test_shutdown_interrupts_preparation_before_confirming_offset(tmp_path, config_path):

@@ -9,7 +9,7 @@ import aiohttp
 
 from .config import DEFAULT_CONFIG, JEV_DEFAULTS, get_api_key
 from .exceptions import APIError, ConfigurationError, ProviderRejected, UncertainRequest
-from .progress import print_status
+from .progress import check_interrupted, print_status
 from .proxy import get_proxy_url, should_proxy_url
 from .runtime_env import normalize_config_section
 
@@ -346,6 +346,7 @@ async def prefilter_chunks(chunks, config, template=""):
                             async with semaphore:
                                 if rejected:
                                     raise rejected
+                                check_interrupted()
                                 requests += 1
                                 try:
                                     return await score_units(session, payload, provider, config)

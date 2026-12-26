@@ -10,6 +10,7 @@ import aiohttp
 
 from .exceptions import APIError, IncompleteSection, ProviderRejected, UncertainRequest
 from .openai_responses import _code
+from .progress import check_interrupted
 from .proxy import get_proxy_url, should_proxy_url
 
 logger = logging.getLogger(__name__)
@@ -204,6 +205,7 @@ async def request_chat(
 
     async with _open_session(config) as session:
         for attempt in range(1, max_retries + 1):
+            check_interrupted()
             result: Optional[Any] = None
             try:
                 async with session.post(

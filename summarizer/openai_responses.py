@@ -5,6 +5,7 @@ import aiohttp
 
 from .config import DEFAULT_CONFIG
 from .exceptions import APIError, IncompleteSection, ProviderRejected, UncertainRequest
+from .progress import check_interrupted
 
 BASE_URL = "https://api.openai.com/v1"
 ASTRA_MODEL = "gpt-6.3-astra"
@@ -99,6 +100,7 @@ async def request_summary(
         payload["tools"] = tools
     url = f"{config['base_url'].rstrip('/')}/responses"
     for attempt in range(1, max_retries + 1):
+        check_interrupted()
         try:
             async with session.post(
                 url, json=payload, proxy=proxy, allow_redirects=False
