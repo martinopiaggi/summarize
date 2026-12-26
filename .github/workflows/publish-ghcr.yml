@@ -5,8 +5,10 @@ on:
     branches: [main]
     # Publishing a release pushes its tag, so a release trigger would build twice.
     tags: ["v*"]
-    # Only what ends up in the image. GitHub ignores path filters for tags.
+    # Include fixes to the release gate itself. GitHub ignores path filters for tags.
     paths:
+      - "tests/**"
+      - ".github/workflows/test.yml"
       - "summarizer/**"
       - "webapp/**"
       - ".streamlit/**"
