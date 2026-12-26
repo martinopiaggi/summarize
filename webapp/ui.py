@@ -45,7 +45,7 @@ from webapp.state import (
     remember_uploaded_file,
     upload_source_id,
 )
-from webapp.summarization import job_config, may_have_video, run_summarization
+from webapp.summarization import job_config, run_summarization, source_settings
 from webapp.theme import get_custom_css
 from webapp.tinypaste import TinypastePublishError, publish_to_tinypaste
 
@@ -137,21 +137,20 @@ def _upload_retention(settings, visual):
     return seconds if keep else 0
 
 
-def _mode_note(sidebar, source=""):
+def _mode_note(settings):
     """What a run sends to the model, for the source at hand."""
-    if not sidebar.get("visual"):
+    if not settings.get("visual"):
         return "Transcript mode: the model receives text, not video."
-    if not may_have_video(source):
-        return "Transcript mode: this source has no video, so the model receives text."
-    retention = sidebar.get("openai_upload_ttl_seconds")
+    retention = settings.get("openai_upload_ttl_seconds")
     if retention is None:
         return "Video mode: the video itself is sent to the model."
     kept = f"kept there for {_hours(retention)}" if retention else "deleted right after use"
     return f"Video mode: the video is uploaded to OpenAI and {kept}."
 
 
-def _run_note(sidebar, source=""):
-    parts = (sidebar.get("provider"), sidebar.get("prompt_type"), _mode_note(sidebar, source))
+def _run_note(sidebar, source, source_type):
+    settings = source_settings(sidebar, source, source_type)
+    parts = (settings.get("provider"), settings.get("prompt_type"), _mode_note(settings))
     return " · ".join(part for part in parts if part)
 
 
@@ -580,12 +579,16 @@ def _render_url_tab(sidebar, file_config):
             disabled=st.session_state.get("active_job") is not None,
         )
 
-    st.caption(_run_note(sidebar, video_url))
+    try:
+        source_type = url_source_type(video_url)
+    except ValueError:
+        st.warning("Invalid URL")
+        return
+    st.caption(_run_note(sidebar, video_url, source_type))
     if url_btn and video_url:
         if not video_url.startswith("http"):
             st.warning("URL must start with http or https")
             return
-        source_type = url_source_type(video_url)
         try:
             _start_job(video_url, video_url, source_type, sidebar["force_download"], sidebar, file_config)
         except ConfigurationError as exc:
@@ -671,8 +674,11 @@ def _render_file_tab(sidebar, file_config):
     uploaded_state = get_uploaded_file_state()
 
     if uploaded_state:
-        st.caption(f"Ready to run with: {uploaded_state['name']}")
-    st.caption(_run_note(sidebar, uploaded_state["name"] if uploaded_state else ""))
+        name = uploaded_state["name"]
+        file_ext = Path(name).suffix.lower()
+        source_type = "TXT" if file_ext in TEXT_EXTENSIONS else "Local File"
+        st.caption(f"Ready to run with: {name}")
+        st.caption(_run_note(sidebar, name, source_type))
 
     run_disabled = uploaded_state is None or st.session_state.get("active_job") is not None
     run_col, clear_col = st.columns([3, 1])
@@ -692,16 +698,13 @@ def _render_file_tab(sidebar, file_config):
         st.rerun()
 
     if run_clicked and uploaded_state:
-        file_ext = Path(uploaded_state["name"]).suffix.lower()
-        is_text_file = file_ext in TEXT_EXTENSIONS
         tmp_path = None
         try:
             with tempfile.NamedTemporaryFile(delete=False, suffix=file_ext, mode="wb") as tmp:
                 tmp_path = tmp.name
                 tmp.write(uploaded_state["bytes"])
             _start_job(
-                tmp_path, uploaded_state["name"],
-                "TXT" if is_text_file else "Local File", not is_text_file,
+                tmp_path, name, source_type, source_type != "TXT",
                 sidebar, file_config, cleanup=lambda: _remove_quietly(tmp_path),
                 source_id=upload_source_id(uploaded_state["bytes"]),
             )

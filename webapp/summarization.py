@@ -1,4 +1,4 @@
-from summarizer.api_utils import build_runtime_config, has_no_video
+from summarizer.api_utils import build_runtime_config, has_no_video, url_source_type
 from summarizer.config_file import merge_configs
 from summarizer.progress import clear_progress_callback, set_progress_callback
 
@@ -11,14 +11,24 @@ _STATUS_ICONS = {
 }
 
 
-def may_have_video(source: str) -> bool:
-    return not has_no_video(source, "Video URL" if source.startswith("http") else "Local File")
+def may_have_video(source: str, source_type: str | None = None) -> bool:
+    if source_type is None:
+        try:
+            source_type = url_source_type(source) if source.startswith(("http://", "https://")) else "Local File"
+        except ValueError:  # Malformed URLs are not known audio sources.
+            return True
+    return not has_no_video(source, source_type)
+
+
+def source_settings(sidebar, source, source_type):
+    """Apply the same mode override before previewing or resolving the JEV provider."""
+    if not may_have_video(source, source_type):
+        return dict(sidebar, visual=False)
+    return sidebar
 
 
 def job_config(source, source_type, force_download, sidebar, file_config):
-    if has_no_video(source, source_type):
-        sidebar = dict(sidebar, visual=False)
-    merged = merge_configs(file_config, sidebar)
+    merged = merge_configs(file_config, source_settings(sidebar, source, source_type))
     return build_runtime_config(
         merged, source, source_type, verbose=sidebar["verbose"], force_download=force_download
     )

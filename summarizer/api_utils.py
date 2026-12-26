@@ -7,7 +7,7 @@ the command-line interface and the FastAPI server, ensuring they stay in sync.
 import json
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from typing import Any, Dict, List
 
 from .config import DEFAULT_CONFIG
@@ -53,9 +53,9 @@ def has_no_video(source: str, source_type: str) -> bool:
         return True
     if source_type == "Local File":
         return Path(source).suffix.lower() in AUDIO_ONLY_EXTENSIONS | TEXT_EXTENSIONS
-    if source_type == "Video URL":
+    if source_type in ("Video URL", "Dropbox Video Link", "Google Drive Video Link"):
         try:
-            return Path(urlsplit(source).path).suffix.lower() in AUDIO_ONLY_EXTENSIONS
+            return Path(unquote(urlsplit(source).path)).suffix.lower() in AUDIO_ONLY_EXTENSIONS
         except ValueError:  # malformed URL: the pipeline reports it
             return False
     return False

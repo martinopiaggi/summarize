@@ -12,6 +12,7 @@ pytest.importorskip("streamlit")
 
 from streamlit.testing.v1 import AppTest
 
+from summarizer.api_utils import url_source_type
 from summarizer.pdf import parse_saved_summary
 from webapp.history import load_history_from_disk, save_summary_to_disk
 from webapp.state import UPLOADED_FILE_STATE_KEY, upload_source_id
@@ -249,10 +250,15 @@ def test_failed_disk_save_does_not_hide_the_summary(page):
 @pytest.mark.parametrize("source, expected", [
     ("clip.mp4", True), ("clip.webm", True), ("talk.MP3", False), ("notes.txt", False),
     ("https://e.test/watch.html", True), ("https://e.test/talk.mp3?sig=1", False),
+    ("https://www.dropbox.com/s/a/talk.mp3?dl=0", False),
+    ("https://dl.dropboxusercontent.com/s/a/talk%2EM4A?dl=1", False),
+    ("https://drive.google.com/a/talk.wav#share", False),
+    ("https://www.dropbox.com/s/a/clip.mp4?dl=0", True),
+    ("https://drive.google.com/file/d/id/view?name=talk.mp3", True),
 ])
 def test_text_and_audio_never_use_visual_mode(source, expected):
     assert may_have_video(source) is expected
-    kind = "Video URL" if source.startswith("http") else "TXT" if source.endswith("txt") else "Local File"
+    kind = url_source_type(source) if source.startswith("http") else "TXT" if source.endswith("txt") else "Local File"
     config = job_config(source, kind, False, {"verbose": False, "visual": True}, {})
     assert config["visual"] is expected
 
