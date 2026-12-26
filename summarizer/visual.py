@@ -4,12 +4,20 @@ import base64
 import json
 import math
 import os
+import signal
 import subprocess
+import sys
 import tempfile
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
+
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
 
 from .config import DEFAULT_CONFIG, parse_speed
 from .downloaders import DownloadManager
@@ -511,10 +519,80 @@ def build_visual_segments(video_path: str, profile: Dict, config: Dict) -> List[
     )
 
 
+class _TempLimitExceeded(VideoValidationError):
+    def __init__(self):
+        super().__init__("Prepared video reached visual-max-temp-mb. Increase the limit or use compression.")
+
+
+def _temp_budget(config: Dict) -> int:
+    return int(config.get("visual_max_temp_mb", DEFAULT_CONFIG["visual_max_temp_mb"]) * _MB)
+
+
+# Set the limit in a fresh interpreter, not in the threaded parent or a preexec_fn.
+# exec keeps FFmpeg under subprocess.run's timeout and cancellation handling.
+_LIMITED_EXEC = """
+import os, resource, signal, sys
+limit = int(sys.argv[1])
+resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
+# Report EFBIG to the writer rather than triggering a core dump at the cap.
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+
+
+def _pipe_ffmpeg(cmd: List[str], output_path: str, remaining: int, timeout: int) -> None:
+    """Without file limits, stream a non-seekable MP4 through a bounded writer."""
+    read_fd, write_fd = os.pipe()
+
+    def copy_output() -> None:
+        left = remaining
+        with os.fdopen(read_fd, "rb") as reader, open(output_path, "wb") as output:
+            while block := reader.read(min(_MB, left + 1)):
+                if len(block) > left:
+                    raise _TempLimitExceeded()
+                output.write(block)
+                left -= len(block)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        copy = pool.submit(copy_output)
+        try:
+            with os.fdopen(write_fd, "wb") as writer:
+                # One-second fragments with timing indexes preserve AAC timing
+                # without seeking back to write a faststart header.
+                subprocess.run(
+                    [*cmd, "-movflags", "frag_keyframe+delay_moov+dash",
+                     "-frag_duration", "1000000", "-f", "mp4", "pipe:1"],
+                    stdout=writer, stderr=subprocess.PIPE, check=True, timeout=timeout,
+                )
+        finally:
+            # Surface the limit error even when FFmpeg sees a broken pipe.
+            copy.result()
+
+
+def _bounded_ffmpeg(cmd: List[str], output_path: str, remaining: int, timeout: int) -> None:
+    if remaining <= 0:
+        raise _TempLimitExceeded()
+    if resource is None or not hasattr(resource, "RLIMIT_FSIZE") or not hasattr(signal, "SIGXFSZ"):
+        return _pipe_ffmpeg(cmd, output_path, remaining, timeout)
+
+    soft, _ = resource.getrlimit(resource.RLIMIT_FSIZE)
+    if soft != resource.RLIM_INFINITY:
+        remaining = min(remaining, soft)
+    launcher = [sys.executable, "-I", "-S", "-c", _LIMITED_EXEC, str(remaining)]
+    result = subprocess.run([*launcher, *cmd, output_path], capture_output=True, timeout=timeout)
+    # A partial final write can reach the limit without a failing exit status.
+    if result.returncode == -signal.SIGXFSZ or (
+        os.path.isfile(output_path) and os.path.getsize(output_path) >= remaining
+    ):
+        raise _TempLimitExceeded()
+    result.check_returncode()
+
+
 def _run_ffmpeg(
     cmd: List[str],
     output_path: str,
     *,
+    remaining: int,
     label: str,
     done: str,
     failure: str,
@@ -525,7 +603,7 @@ def _run_ffmpeg(
     spinner = ProgressSpinner(label, verbose)
     try:
         spinner.start()
-        subprocess.run([*cmd, output_path], check=True, capture_output=True, timeout=timeout)
+        _bounded_ffmpeg(cmd, output_path, remaining, timeout)
     except BaseException as exc:
         spinner.stop()
         _remove_file(output_path)
@@ -540,7 +618,7 @@ def _run_ffmpeg(
 def _remove_file(path: str) -> None:
     try:
         os.remove(path)
-    except OSError:
+    except FileNotFoundError:
         pass
 
 
@@ -560,7 +638,8 @@ def _compressed_video_options(filters: List[str]) -> List[str]:
 
 
 def _encode_segment(
-    video_path: str, segment: Dict, position: str, speed: float, compress: bool, config: Dict
+    video_path: str, segment: Dict, position: str, speed: float, compress: bool, config: Dict,
+    remaining: int,
 ) -> str:
     """Encode one segment, applying any deferred speed change in the same pass."""
     probe = _media_info(video_path, config)
@@ -612,6 +691,7 @@ def _encode_segment(
     return _run_ffmpeg(
         cmd,
         os.path.join(config.get("_visual_work_dir") or tempfile.gettempdir(), f"visual_segment_{uuid.uuid4().hex}.mp4"),
+        remaining=remaining,
         label=f"Creating visual segment {position} ({time_range})",
         done=f"Visual segment {position} ({time_range}) ready",
         failure="Failed to split video segment",
@@ -655,13 +735,20 @@ def split_video_segments(
     margin = 0.0
     results = []
     created = []
-    used_mb = config.get("_normalized_mb", 0)
-    max_mb = config.get("visual_max_temp_mb", DEFAULT_CONFIG["visual_max_temp_mb"])
+    remaining = _temp_budget(config)
+    if video_path == config.get("_visual_normalized"):
+        remaining -= os.path.getsize(video_path)
     try:
         while queue:
             segment, compress = queue.pop(0)
             position = f"{len(results) + 1}/{len(results) + 1 + len(queue)}"
-            path = _encode_segment(video_path, segment, position, speed, compress, config)
+            try:
+                path = _encode_segment(video_path, segment, position, speed, compress, config, remaining)
+            except _TempLimitExceeded:
+                if compress or not _compression_enabled(config):
+                    raise
+                queue.insert(0, (segment, True))
+                continue
             created.append(path)
 
             if profile:
@@ -695,10 +782,8 @@ def split_video_segments(
                     _remove_file(created.pop())
                     continue
 
-            if profile:
-                used_mb += info.get("size_mb") or 0
-                if used_mb > max_mb:
-                    raise VideoValidationError(f"Prepared video exceeds visual-max-temp-mb ({max_mb} MB)")
+            if os.path.isfile(path):
+                remaining -= os.path.getsize(path)
             results.append({**segment, "path": path, "should_delete": True})
     except BaseException:
         for path in created:
@@ -758,6 +843,7 @@ def normalize_video(video_path: str, profile: Dict, config: Dict) -> str:
     will_split = _will_split(probe, profile, config, speed)
 
     config.pop("_visual_deferred_speed", None)
+    config.pop("_visual_normalized", None)
     if speed_filters and will_split:
         config["_visual_deferred_speed"] = (video_path, speed)
         return video_path
@@ -804,15 +890,18 @@ def normalize_video(video_path: str, profile: Dict, config: Dict) -> str:
             cmd.extend(["-filter:a", speed_filters[1]])
         _append_audio_encode_options(cmd, has_audio, bitrate=audio_bitrate)
 
-    return _run_ffmpeg(
+    normalized = _run_ffmpeg(
         cmd,
         os.path.join(config.get("_visual_work_dir") or tempfile.gettempdir(), f"visual_normalized_{uuid.uuid4().hex}.mp4"),
+        remaining=_temp_budget(config),
         label=label,
         done=done,
         failure=f"Failed to {action}",
         timeout=timeout,
         verbose=verbose,
     )
+    config["_visual_normalized"] = normalized
+    return normalized
 
 
 def _compression_enabled(config: Dict) -> bool:

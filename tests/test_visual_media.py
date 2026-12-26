@@ -50,7 +50,7 @@ def runs(tmp_path, monkeypatch):
     commands = []
 
     def record(cmd, **kwargs):
-        commands.append(cmd)
+        commands.append(cmd[cmd.index("ffmpeg"):] if "ffmpeg" in cmd else cmd)
         return run_tool(cmd, **kwargs)
 
     monkeypatch.setattr(visual.subprocess, "run", record)

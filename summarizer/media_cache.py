@@ -7,8 +7,6 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from . import reuse, visual
-from .config import DEFAULT_CONFIG
-from .exceptions import VideoValidationError
 
 
 class Media:
@@ -56,10 +54,6 @@ def _prepare(path, profile, config):
         normalized = visual.normalize_video(path, profile, config)
         if normalized != path:
             cleanup.callback(Path(normalized).unlink, missing_ok=True)
-            config["_normalized_mb"] = Path(normalized).stat().st_size / (1024 * 1024)
-            limit = config.get("visual_max_temp_mb", DEFAULT_CONFIG["visual_max_temp_mb"])
-            if config["_normalized_mb"] > limit:
-                raise VideoValidationError(f"Normalized video exceeds visual-max-temp-mb ({limit} MB)")
         plan = visual.build_visual_segments(normalized, profile, config)
         if len(plan) > 1 and not profile.get("supports_chunking"):
             visual.validate_video_limits(normalized, profile, config)

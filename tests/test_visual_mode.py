@@ -266,7 +266,8 @@ class TestSplitVideoSegments:
             assert all(segment["should_delete"] for segment in result)
             assert mock_run.call_count == 2
             first_cmd = mock_run.call_args_list[0][0][0]
-            assert first_cmd[:5] == [
+            ffmpeg = first_cmd.index("ffmpeg")
+            assert first_cmd[ffmpeg:ffmpeg + 5] == [
                 "ffmpeg", "-y", "-ss", "0.000", "-i"
             ]
             assert "-t" in first_cmd
