@@ -1,7 +1,11 @@
 """HTTP request handling: config snapshots, upload identity, cache controls and partial results."""
 
+import hmac
 import json
+import multiprocessing
+import os
 import threading
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +16,7 @@ pytest.importorskip("multipart")
 from fastapi.testclient import TestClient
 
 from summarizer import server
-from summarizer.exceptions import ConfigurationError
+from summarizer.exceptions import ConfigurationError, UncertainRequest
 
 FILE_CONFIG = {
     "default_provider": "demo",
@@ -151,6 +155,108 @@ def test_callers_with_different_authorization_do_not_share_a_scope(client, run):
     assert alice == again
     assert len({alice, bob, anonymous}) == 3
     assert "alice-token" not in alice
+
+
+def _uncertain_upload(output_dir):
+    settings = {
+        **FILE_CONFIG,
+        "defaults": {"output-dir": str(output_dir), "cache-results-persist": True, "api-key": "fake-provider-key"},
+    }
+    with (
+        patch("summarizer.server.load_config_file", return_value=settings),
+        patch("summarizer.api.process_chunk", side_effect=UncertainRequest("timeout")) as send,
+        TestClient(server.create_app()) as client,
+    ):
+        result = upload(client, "notes.txt", b"source", headers={"Authorization": "Bearer alice-token"})
+        assert result["error_type"] == "UncertainRequest" and "regenerate" in result["error"]
+        return send.call_count
+
+
+def test_authenticated_uncertain_upload_is_not_replayed_after_restart(tmp_path):
+    calls = []
+    for _ in range(2):
+        with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn")) as pool:
+            calls.append(pool.submit(_uncertain_upload, tmp_path).result(timeout=60))
+    assert calls == [1, 0]
+    assert len(list(tmp_path.rglob("*.json"))) == 1
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            stored = str(path).encode() + path.read_bytes()
+            assert b"alice-token" not in stored and b"fake-provider-key" not in stored
+
+
+def test_first_persistent_requests_agree_on_one_private_key(tmp_path, load_config, run, monkeypatch):
+    load_config.return_value = {
+        **FILE_CONFIG, "defaults": {"output-dir": str(tmp_path), "cache-results-persist": True},
+    }
+    barrier = threading.Barrier(2)
+    link = os.link
+
+    def simultaneous_link(*args):
+        barrier.wait(timeout=5)
+        link(*args)
+
+    def summarize():
+        with TestClient(server.create_app()) as client:
+            return client.post(
+                "/summarize", json={"source": "a"}, headers={"Authorization": "Bearer alice-token"}
+            ).json()["success"]
+
+    monkeypatch.setattr(os, "link", simultaneous_link)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = [pool.submit(summarize) for _ in range(2)]
+        assert all(request.result() for request in requests)
+    key = tmp_path / ".cache" / ".http-scope-key"
+    assert len(key.read_bytes()) == 32
+    if os.name == "posix":
+        assert not key.stat().st_mode & 0o077
+    expected = hmac.new(key.read_bytes(), b"authorization:Bearer alice-token", "sha256").hexdigest()
+    assert [config["cache_scope"] for config in configs(run)] == [f"http:{expected}"] * 2
+
+
+@pytest.mark.parametrize("contents, mode", [
+    (b"corrupt", 0o600),
+    pytest.param(b"a" * 32, 0o644, marks=pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")),
+])
+def test_bad_persistent_key_blocks_the_entire_batch(tmp_path, client, load_config, run, contents, mode):
+    load_config.return_value = {
+        **FILE_CONFIG, "defaults": {"output-dir": str(tmp_path), "cache-results-persist": True},
+    }
+    key = tmp_path / ".cache" / ".http-scope-key"
+    key.parent.mkdir()
+    key.write_bytes(contents)
+    key.chmod(mode)
+    data = client.post("/summarize/batch", json={"sources": ["a", "b"]}).json()
+    assert [item["error_type"] for item in data["results"]] == ["ConfigurationError"] * 2
+    assert load_config.call_count == 1
+    assert key.read_bytes() == contents
+    run.assert_not_called()
+
+
+def test_transcript_only_persistence_keeps_scopes_across_workers(tmp_path, client, load_config, run, monkeypatch):
+    monkeypatch.setenv("SUMMARIZER_CACHE_DIR", str(tmp_path))
+    client.post("/summarize/batch", json={"sources": ["a", "b"]})
+    assert load_config.call_count == 1
+    token = client.cookies["summarize_session"]
+    monkeypatch.setattr(server, "_SCOPE_KEY", os.urandom(32))
+    upload(client)
+    upload(client, headers={"Authorization": token})
+    client.cookies.clear()
+    upload(client)
+    first, second, again, authorized, fresh = [config["cache_scope"] for config in configs(run)]
+    assert first == second == again
+    assert len({first, authorized, fresh}) == 3
+    assert (tmp_path / ".http-scope-key").is_file()
+
+
+def test_memory_only_requests_do_not_create_a_key(tmp_path, client, run, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SUMMARIZER_CACHE_DIR", raising=False)
+    monkeypatch.delenv("SUMMARIZER_CACHE_PERSIST", raising=False)
+    client.post("/summarize", json={"source": "a"}, headers={"Authorization": "Bearer alice-token"})
+    client.post("/summarize", json={"source": "a"})
+    assert run.call_count == 2
+    assert not list(tmp_path.iterdir())
 
 
 def test_real_text_upload_fallback_resolves_jev_once_and_reuses_analysis(client, load_config):

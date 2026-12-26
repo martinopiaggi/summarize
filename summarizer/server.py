@@ -9,8 +9,10 @@ import hmac
 import os
 import re
 import secrets
+import stat
 import tempfile
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Dict, List, Literal, Optional
 
@@ -186,7 +188,47 @@ class ConfigResponse(BaseModel):
 _SCOPE_KEY = secrets.token_bytes(32)
 
 
-def _cache_scope(request: Request, response: Response) -> str:
+def _scope_key(config: dict) -> bytes:
+    persist_results = config["cache_results"] and config["cache_results_persist"]
+    transcript_dir = config["cache_transcript_dir"]
+    persist_transcripts = config["cache_transcript"] and (transcript_dir or config["cache_transcript_persist"])
+    if not (persist_results or persist_transcripts):
+        return _SCOPE_KEY
+
+    if persist_results or not transcript_dir:
+        directory = Path(config.get("output_dir") or "summaries") / ".cache"
+    else:
+        directory = Path(transcript_dir)
+
+    path = directory / ".http-scope-key"
+    try:
+        if not path.exists():
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            # Publish a complete, private key without replacing a concurrent worker's winner.
+            with tempfile.NamedTemporaryFile(dir=directory) as temporary:
+                temporary.write(secrets.token_bytes(32))
+                temporary.flush()
+                with suppress(FileExistsError):
+                    os.link(temporary.name, path)
+
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or (
+            os.name == "posix" and (info.st_uid != os.geteuid() or info.st_mode & 0o077)
+        ):
+            raise ConfigurationError("The HTTP cache scope key must be a private, server-owned file")
+        with path.open("rb") as file:
+            if not os.path.samestat(info, os.fstat(file.fileno())):
+                raise ConfigurationError("HTTP cache scope key changed during read")
+            key = file.read(33)
+        if len(key) != 32:
+            raise ConfigurationError("Invalid HTTP cache scope key")
+        return key
+    except OSError as exc:
+        # Falling back to a new identity could replay a previously billed generation.
+        raise ConfigurationError("Cannot access the persistent HTTP cache scope key") from exc
+
+
+def _cache_scope(request: Request, response: Response, config: dict) -> str:
     credentials = request.headers.get("authorization")
     if credentials:
         identity = "authorization:" + credentials
@@ -199,10 +241,10 @@ def _cache_scope(request: Request, response: Response) -> str:
                 secure=request.url.scheme == "https", path="/summarize",
             )
         identity = "session:" + token
-    return "http:" + hmac.new(_SCOPE_KEY, identity.encode(), hashlib.sha256).hexdigest()
+    return "http:" + hmac.new(_scope_key(config), identity.encode(), hashlib.sha256).hexdigest()
 
 
-def _merge_request_config(req: SummaryOptions) -> dict:
+def _merge_request_config(req: SummaryOptions, request: Request, response: Response) -> tuple[dict, str]:
     """Read summarizer.yaml once and validate the settings shared by every source of a request."""
     overrides = req.model_dump(
         exclude={
@@ -228,7 +270,7 @@ def _merge_request_config(req: SummaryOptions) -> dict:
             "or provide base_url and model explicitly."
         )
     load_prompt_template(merged["prompt_type"])
-    return merged
+    return merged, _cache_scope(request, response, merged)
 
 
 def _run_summary(
@@ -280,10 +322,10 @@ def _run_summary(
         return _error_response(name, req.output_format, time.monotonic() - started, exc)
 
 
-def _summarize_source(req: SummarizeRequest, cache_scope: str) -> SummarizeResponse:
+def _summarize_source(req: SummarizeRequest, request: Request, response: Response) -> SummarizeResponse:
     started = time.monotonic()
     try:
-        merged = _merge_request_config(req)
+        merged, cache_scope = _merge_request_config(req, request, response)
     except Exception as exc:
         return _error_response(req.source, req.output_format, time.monotonic() - started, exc)
     return _run_summary(req, merged, req.source, req.type, cache_scope)
@@ -299,13 +341,13 @@ def _save_upload(upload: BinaryIO, path: Path) -> str:
     return digest.hexdigest()
 
 
-def _summarize_upload(req: UploadRequest, cache_scope: str) -> SummarizeResponse:
+def _summarize_upload(req: UploadRequest, request: Request, response: Response) -> SummarizeResponse:
     started = time.monotonic()
     filename = req.file.filename or "upload"
     ext = Path(filename).suffix.lower()
     source_type = req.type or ("TXT" if ext in TEXT_EXTENSIONS else "Local File")
     try:
-        merged = _merge_request_config(req)  # before copying a large file that could not be used
+        merged, cache_scope = _merge_request_config(req, request, response)  # validate before copying
         with tempfile.TemporaryDirectory(prefix="summarizer_upload_") as folder:
             path = Path(folder, "upload" + ext)
             digest = _save_upload(req.file.file, path)
@@ -434,7 +476,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
     @application.post("/summarize", response_model=SummarizeResponse)
     async def summarize(req: SummarizeRequest, request: Request, response: Response) -> SummarizeResponse:
         """Summarize a video from a URL or file path."""
-        return await run_in_threadpool(_summarize_source, req, _cache_scope(request, response))
+        return await run_in_threadpool(_summarize_source, req, request, response)
 
     @application.post("/summarize/upload", response_model=SummarizeResponse)
     async def summarize_upload(
@@ -448,7 +490,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
                 status_code=413,
                 detail=f"File exceeds maximum upload size of {DEFAULT_MAX_UPLOAD_MB} MB",
             )
-        return await run_in_threadpool(_summarize_upload, req, _cache_scope(request, response))
+        return await run_in_threadpool(_summarize_upload, req, request, response)
 
     @application.post(
         "/pdf",
@@ -496,15 +538,14 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
         the request starts.
         """
         overall_start = time.monotonic()
-        cache_scope = _cache_scope(request, http_response)
-        merged, config_error = {}, None
+        config_error = None
         try:
-            merged = await run_in_threadpool(_merge_request_config, req)
+            merged, cache_scope = await run_in_threadpool(_merge_request_config, req, request, http_response)
         except Exception as exc:
             config_error = exc
         results = []
         for source in req.sources:
-            if config_error:
+            if config_error is not None:
                 response = _error_response(source, req.output_format, 0.0, config_error)
             else:
                 response = await run_in_threadpool(_run_summary, req, merged, source, req.type, cache_scope)
