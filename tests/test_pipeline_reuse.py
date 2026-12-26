@@ -184,6 +184,30 @@ def test_jev_score_reuse_is_independent_of_style_and_never_caches_fallbacks(conf
     assert score.call_count == 3
 
 
+def test_persisted_jev_uncertainty_protects_cold_jobs_but_never_saves_scores(config, tmp_path, monkeypatch):
+    config.update(cache_results_persist=True)
+    provider = {"base_url": "https://example.test/", "api_key": "fake-scoring-key"}
+    score = AsyncMock(side_effect=[UncertainRequest("lost"), {"keep_0": 0.8}])
+
+    def run(**options):
+        settings = dict(config, **options)
+        with reuse.job(settings):
+            return asyncio.run(reuse.scoring(settings, provider, {"input": "private"}, score))
+
+    with pytest.raises(UncertainRequest, match="refresh"):
+        run()
+    marker, = tmp_path.rglob("*.json")
+    assert marker.read_text() == '{"state": "uncertain"}'
+    assert "private" not in str(marker) and provider["api_key"] not in str(marker)
+    monkeypatch.setattr(reuse, "_entries", reuse.OrderedDict())
+    monkeypatch.setattr(reuse, "_used", 0)
+    with pytest.raises(UncertainRequest, match="refresh"):
+        run(regenerate=True)
+    score.assert_awaited_once()
+    assert run(refresh=True) == run() == {"keep_0": 0.8}
+    assert score.await_count == 2 and not list(tmp_path.rglob("*.json"))
+
+
 def test_jev_rejection_stops_the_queue_and_never_uses_unfiltered_text(config, monkeypatch):
     from summarizer.exceptions import ProviderRejected
 

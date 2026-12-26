@@ -26,7 +26,9 @@ defaults:
   cache-results-persist: true
 ```
 
-The first setting saves full transcripts under `{output-dir}/.cache/transcripts/`; the second saves successful analysis text and uncertain-request markers under `{output-dir}/.cache/results/`. Text runs need the transcript to reconstruct chunks before looking up answers. Even with saved answers, a new process may need to download and prepare video to identify matching segments. Neither setting persists media, JEV scores or provider file IDs across processes.
+The first setting saves full transcripts under `{output-dir}/.cache/transcripts/`. The second saves successful analysis text and markers for uncertain generation **and JEV scoring** requests under `{output-dir}/.cache/results/`. A scoring marker records only that the outcome was uncertain, not the input or scores. Use `--refresh`, not `--regenerate`, to deliberately retry scoring.
+
+Text runs need the transcript to reconstruct chunks before looking up answers. Even with saved answers, a new process may need to download and prepare video to identify matching segments. Neither setting persists media, successful JEV scores or provider file IDs across processes.
 
 Treat these directories as private: they contain readable text. `--no-save` suppresses the final output file, not cache writes. `keep-history` controls saved summaries separately. Docker's starter enables transcript persistence and history, but not result persistence. `SUMMARIZER_CACHE_PERSIST=true` enables transcript persistence when the YAML setting is omitted. Setting `cache-transcript-dir` or `SUMMARIZER_CACHE_DIR` selects a disk transcript cache directly.
 

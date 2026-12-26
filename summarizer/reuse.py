@@ -73,6 +73,7 @@ _timer = None
 _used = 0
 _UNCERTAIN = object()
 _REPLAY_WARNING = "Generation may have been billed. Check with the provider before retrying with --regenerate."
+_SCORING_WARNING = "JEV outcome unknown; refresh the source to retry scoring"
 
 
 def _discard(key):
@@ -298,9 +299,9 @@ def _save(path, value, size, ttl, budget, publish):
                 temporary.unlink(missing_ok=True)
 
 
-def _answer(value):
+def _answer(value, warning=_REPLAY_WARNING):
     if value is _UNCERTAIN:
-        raise UncertainRequest(_REPLAY_WARNING)
+        raise UncertainRequest(warning)
     return value
 
 
@@ -351,16 +352,25 @@ async def analysis(config, identity, produce):
 async def scoring(config, provider, payload, produce):
     if not config.get("_reuse_run") or not config.get("cache_results", True):
         return await produce()
-    identity = (provider["base_url"], provider["api_key"], payload)
-    with _claim(config, "JEV scores", identity) as (pending, publish):
+    key = digest("jev-v1", provider["base_url"], provider["api_key"], payload)
+    with _claim(config, "JEV scores", key) as (pending, publish):
         if not publish:
-            result = await pending.wait()
-        else:
-            try:
-                result = await produce()
-            except UncertainRequest:
-                result = _UNCERTAIN
-            publish(result, 1 if result is _UNCERTAIN else len(json.dumps(result)))
-        if result is _UNCERTAIN:
-            raise UncertainRequest("JEV outcome unknown; refresh the source to retry scoring")
+            return _answer(await pending.wait(), _SCORING_WARNING)
+        path = _checkpoint(config, key)
+        ttl = config.get("cache_ttl_seconds", DEFAULT_CONFIG["cache_ttl_seconds"])
+        if path and not config.get("refresh"):
+            marker, remaining = await asyncio.to_thread(_load, path, ttl)
+            if marker is _UNCERTAIN:
+                publish(marker, 1, remaining)
+                raise UncertainRequest(_SCORING_WARNING)
+        try:
+            result = await produce()
+        except UncertainRequest:
+            # Scores stay in memory; only the replay guard survives a restart.
+            if path:
+                await asyncio.to_thread(_save, path, _UNCERTAIN, 1, ttl, _budget(config), publish)
+            else:
+                publish(_UNCERTAIN, 1)
+            raise UncertainRequest(_SCORING_WARNING) from None
+        publish(result, len(json.dumps(result)))
         return result
