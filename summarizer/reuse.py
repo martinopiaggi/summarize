@@ -11,7 +11,7 @@ import time
 from collections import OrderedDict
 from concurrent.futures import Future
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import DEFAULT_CONFIG
@@ -47,6 +47,16 @@ class _Entry:
     value: object
     size: int
     expires: float
+
+
+@dataclass
+class _Pending:
+    future: Future = field(default_factory=Future)
+    reading_disk: bool = False
+    superseded: bool = False
+
+    async def wait(self):
+        return await asyncio.shield(asyncio.wrap_future(self.future))
 
 
 @dataclass
@@ -162,27 +172,35 @@ def _claim(config, layer, identity, *, replace=False, path=None):
         if entry and (entry.expires <= time.monotonic() or replace):
             _discard(key)
             entry = None
-        future = None if stale else _pending.get(key)
-        owner = not entry and not future
+        pending = None if stale else _pending.get(key)
+        if replace and pending and pending.future.done():
+            pending = None
+        owner = not entry and (not pending or (replace and pending.reading_disk))
         if entry:
             _entries.move_to_end(key)
-            future = Future()
-            future.set_result(entry.value)
+            pending = _Pending()
+            pending.future.set_result(entry.value)
         elif owner:
-            future = Future()
+            if not stale and replace and path is not None:
+                # Even a failed replacement must retire the previous answer.
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    raise APIError("Could not invalidate the previous analysis checkpoint") from exc
+            if pending:
+                # Take over a disk lookup, keeping its waiters. Never duplicate a live provider call.
+                pending.superseded = True
+                pending = _Pending(pending.future)
+            else:
+                lookup = path is not None and not replace and not config.get("refresh")
+                pending = _Pending(reading_disk=lookup)
             if not stale:
-                if replace and path is not None:
-                    # Even a failed replacement must retire the previous answer.
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError as exc:
-                        raise APIError("Could not invalidate the previous analysis checkpoint") from exc
-                _pending[key] = future
+                _pending[key] = pending
 
     def publish(value, size, lifetime=None, checkpoint=None):
         global _used
         with _lock:
-            if _pending.get(key) is future and 0 < size <= _budget(config):
+            if _pending.get(key) is pending and 0 < size <= _budget(config):
                 if lifetime is None:
                     lifetime = config.get("cache_ttl_seconds", DEFAULT_CONFIG["cache_ttl_seconds"])
                 if checkpoint:
@@ -197,30 +215,31 @@ def _claim(config, layer, identity, *, replace=False, path=None):
                     _discard(next(iter(_entries)))
                 if not _timer or lifetime < _timer.interval:
                     _expire()
-            future.set_result(value)
+            pending.future.set_result(value)
 
     if not owner:
         print_status(f"Reusing {layer}", "INFO", config.get("verbose", False))
-        yield future, None
+        yield pending, None
         return
     try:
-        yield future, publish
+        yield pending, publish
     except BaseException as error:
-        if not future.done():
-            future.set_exception(error)
+        with _lock:
+            if not pending.superseded and not pending.future.done():
+                pending.future.set_exception(error)
         raise
     finally:
         with _lock:
-            if _pending.get(key) is future:
+            if _pending.get(key) is pending:
                 del _pending[key]
 
 
 def media(config, layer, identity, produce):
     if not config.get("cache_media", True):
         return produce()
-    with _claim(config, layer, identity) as (future, publish):
+    with _claim(config, layer, identity) as (pending, publish):
         if not publish:
-            return future.result()
+            return pending.future.result()
         result = produce()
         publish(result, result.size)
         return result
@@ -300,14 +319,19 @@ async def analysis(config, identity, produce):
     )
     replace = config.get("regenerate", False)
     path = _checkpoint(config, key)
-    with _claim(config, "analysis", key, replace=replace, path=path) as (future, publish):
+    with _claim(config, "analysis", key, replace=replace, path=path) as (pending, publish):
         if not publish:
-            return _answer(await asyncio.shield(asyncio.wrap_future(future)))
+            return _answer(await pending.wait())
         ttl = config.get("cache_ttl_seconds", DEFAULT_CONFIG["cache_ttl_seconds"])
-        if path and not replace and not config.get("refresh"):
+        if pending.reading_disk:
             cached, remaining = await asyncio.to_thread(_load, path, ttl)
+            with _lock:
+                pending.reading_disk = False
+                if not pending.superseded and cached is not None:
+                    publish(cached, 1 if cached is _UNCERTAIN else max(1, len(cached.encode())), remaining)
+            if pending.superseded:
+                return _answer(await pending.wait())
             if cached is not None:
-                publish(cached, 1 if cached is _UNCERTAIN else max(1, len(cached.encode())), remaining)
                 print_status("Reusing saved analysis", "INFO", config.get("verbose", False))
                 return _answer(cached)
         try:
@@ -328,9 +352,9 @@ async def scoring(config, provider, payload, produce):
     if not config.get("_reuse_run") or not config.get("cache_results", True):
         return await produce()
     identity = (provider["base_url"], provider["api_key"], payload)
-    with _claim(config, "JEV scores", identity) as (future, publish):
+    with _claim(config, "JEV scores", identity) as (pending, publish):
         if not publish:
-            result = await asyncio.shield(asyncio.wrap_future(future))
+            result = await pending.wait()
         else:
             try:
                 result = await produce()

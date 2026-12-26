@@ -289,6 +289,61 @@ def test_coalescing_across_job_threads_and_event_loops(config, refresh):
     assert produce.call_count == 1
 
 
+@pytest.mark.parametrize("disk_hit", [False, True])
+def test_regenerate_supersedes_a_slow_disk_read_without_duplicating_work(config, monkeypatch, disk_hit):
+    config.update(cache_results_persist=True)
+    started, release = threading.Event(), threading.Event()
+    model = AsyncMock(return_value="fresh")
+
+    def slow_read(*args):
+        started.set()
+        assert release.wait(5)
+        return ("old", 60) if disk_hit else (None, 0)
+
+    async def run(**options):
+        settings = dict(config, **options)
+        with reuse.job(settings):
+            return await reuse.analysis(settings, "part", model)
+
+    async def overlap():
+        ordinary = asyncio.create_task(run())
+        assert await asyncio.to_thread(started.wait, 5)
+        try:
+            assert await asyncio.wait_for(run(regenerate=True), 2) == "fresh"
+        finally:
+            release.set()
+        assert await ordinary == "fresh"
+        assert await run() == "fresh"
+
+    monkeypatch.setattr(reuse, "_load", slow_read)
+    asyncio.run(overlap())
+    model.assert_awaited_once()
+
+
+def test_regeneration_shares_an_already_running_provider_request(config):
+    config.update(cache_results_persist=True)
+
+    async def overlap():
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def generate():
+            started.set()
+            await release.wait()
+            return "generated"
+
+        model = AsyncMock(side_effect=generate)
+        with reuse.job(config):
+            normal = asyncio.create_task(reuse.analysis(config, "part", model))
+            await asyncio.wait_for(started.wait(), 2)
+            regen = asyncio.create_task(reuse.analysis(dict(config, regenerate=True), "part", model))
+            await asyncio.sleep(0)
+            release.set()
+            assert await asyncio.gather(normal, regen) == ["generated", "generated"]
+        model.assert_awaited_once()
+
+    asyncio.run(overlap())
+
+
 def test_clear_during_production_never_republishes_late_work(config, tmp_path):
     config.update(cache_results_persist=True)
 
