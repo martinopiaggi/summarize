@@ -263,6 +263,72 @@ def test_text_and_audio_never_use_visual_mode(source, expected):
     assert config["visual"] is expected
 
 
+@pytest.mark.parametrize("source, grammar, visual, scored", [
+    ("notes.txt", False, False, True),
+    ("audio.MP3", False, False, True),
+    ("https://example.test/talk.mp3?sig=1", False, False, True),
+    ("https://www.dropbox.com/s/a/talk.mp3?dl=0", False, False, True),
+    ("https://www.dropbox.com/s/a/video.mp4?dl=0", False, True, False),
+    ("notes.txt", True, False, False),
+])
+def test_jev_disclosure_matches_the_scorer_before_run(page, source, grammar, visual, scored):
+    page.config.write_text(CONFIG.replace("defaults:", """  scorer:
+    base_url: https://openrouter.ai/api/v1
+    api_key: fake-scorer-key
+defaults:
+  api_key: fake-summary-key
+  use-jev-prefiltering: true
+  visual: true"""), encoding="utf-8")
+    app = page.open()
+    if grammar:
+        _box(app, "Style").select("Only grammar correction with highlights").run()
+    if source.startswith("https:"):
+        tab, button = 0, "run_url"
+        next(box for box in app.text_input if box.label == "Video URL").set_value(source).run()
+    else:
+        tab, button = 1, "run_file"
+        app.session_state[UPLOADED_FILE_STATE_KEY] = {"name": source, "bytes": b"source"}
+        app.run()
+
+    preview = _captions(app.tabs[tab])
+    assert ("Video mode" if visual else "Transcript mode") in preview
+    assert ("text to scorer" if scored else "JEV bypassed") in preview
+    assert not any("Visual mode and grammar correction bypass JEV" in w.value for w in app.warning)
+    page.run.side_effect = run_summarization
+    with (
+        patch("summarizer.core.get_transcript", return_value="One example sentence."),
+        patch("summarizer.core._visual", return_value="Video summary") as video,
+        patch("summarizer.api.process_chunk", return_value="Text summary"),
+        patch("summarizer.jev.score_units", return_value={"keep_0": 1}) as score,
+    ):
+        app.button(key=button).click().run()
+    assert not app.exception and not app.error
+    config = page.run.call_args.args[0]
+    assert config["visual"] is visual
+    assert bool(config["jev_provider_config"]) is scored
+    assert video.await_count == int(visual)
+    assert score.await_count == int(scored)
+
+
+def test_jev_provider_required_only_for_sources_that_use_scoring(page, monkeypatch):
+    page.config.write_text(f"{CONFIG}  visual: true\n  use-jev-prefiltering: true\n", encoding="utf-8")
+    app = _run_url(page.open())
+    assert not app.error and page.run.call_count == 1
+    audio = "https://www.dropbox.com/s/a/talk.mp3?dl=0"
+    next(box for box in app.text_input if box.label == "Video URL").set_value(audio).run()
+    assert "JEV requires" in _captions(app.tabs[0])
+    app.button(key="run_url").click().run()
+    assert "jev-provider" in app.error[0].value and page.run.call_count == 1
+
+    # A template can request grammar correction even if its display name does not.
+    monkeypatch.setattr("summarizer.prompts._prompts_cache", {"Proofread": "Correct grammatical errors in {text}"})
+    app.run()
+    assert "JEV bypassed" in _captions(app.tabs[0])
+    app.button(key="run_url").click().run()
+    assert not app.error and page.run.call_count == 2
+    assert page.run.call_args.args[0]["jev_provider_config"] is None
+
+
 def test_pipeline_flags_come_back_without_the_api_key():
     def pipeline(config):
         config.update(api_key="secret", incomplete=True, cache_scope="web-1/namespaced")

@@ -1,5 +1,7 @@
 from summarizer.api_utils import build_runtime_config, has_no_video, url_source_type
 from summarizer.config_file import merge_configs
+from summarizer.jev import enabled
+from summarizer.prompts import load_prompt_template
 from summarizer.progress import clear_progress_callback, set_progress_callback
 
 _STATUS_ICONS = {
@@ -22,9 +24,13 @@ def may_have_video(source: str, source_type: str | None = None) -> bool:
 
 def source_settings(sidebar, source, source_type):
     """Apply the same mode override before previewing or resolving the JEV provider."""
+    settings = sidebar.copy()
     if not may_have_video(source, source_type):
-        return dict(sidebar, visual=False)
-    return sidebar
+        settings["visual"] = False
+    if settings.get("use_jev_prefiltering"):
+        prompt = settings.get("prompt_type")
+        settings["use_jev_prefiltering"] = enabled(settings, load_prompt_template(prompt) if prompt else "")
+    return settings
 
 
 def job_config(source, source_type, force_download, sidebar, file_config):

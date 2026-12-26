@@ -21,7 +21,7 @@ from summarizer.exceptions import ConfigurationError
 from summarizer.transcript_cache import get_cached_transcript
 from summarizer.pdf import INSTALL_HINT, PdfExportError, check_settings, pdf_available, render_pdf
 from summarizer.prompts import get_available_prompts
-from summarizer.jev import enabled, supports_systemone
+from summarizer.jev import supports_systemone
 from summarizer.openai_responses import uses_responses
 from summarizer.sidecars import SIDECAR_CHOICES, SIDECAR_ORDERS, SIDECARS
 
@@ -148,9 +148,16 @@ def _mode_note(settings):
     return f"Video mode: the video is uploaded to OpenAI and {kept}."
 
 
-def _run_note(sidebar, source, source_type):
+def _run_note(sidebar, source="", source_type=None):
     settings = source_settings(sidebar, source, source_type)
-    parts = (settings.get("provider"), settings.get("prompt_type"), _mode_note(settings))
+    parts = [settings.get("provider"), settings.get("prompt_type"), _mode_note(settings)]
+    if sidebar.get("use_jev_prefiltering"):
+        if not settings["use_jev_prefiltering"]:
+            parts.append("JEV bypassed: include/exclude rules will not be applied.")
+        elif provider := settings.get("jev_provider"):
+            parts.append(f"JEV may send source text to {provider} for scoring, along with your include/exclude rules.")
+        else:
+            parts.append("JEV requires an OpenRouter or TypeSafe scoring provider for this source.")
     return " · ".join(part for part in parts if part)
 
 
@@ -295,7 +302,8 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
                 ),
             )
             upload_ttl = _upload_retention(settings, visual)
-            mode_slot.caption(_mode_note({"visual": visual, "openai_upload_ttl_seconds": upload_ttl}))
+            mode_note = _mode_note({"visual": visual, "openai_upload_ttl_seconds": upload_ttl})
+            mode_slot.caption(f"{mode_note} Text and audio use transcript mode." if visual else mode_note)
 
             sidecar = st.selectbox(
                 "Transcript sidecar",
@@ -348,7 +356,8 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
                     **_sticky("jev_provider", jev_provider if jev_provider in jev_names else jev_names[0]),
                 )
             else:
-                st.warning("Need an OpenRouter or TypeSafe provider, e.g. openrouter.")
+                jev_provider = ""
+                st.warning("Transcript scoring requires an OpenRouter or TypeSafe provider.")
             jev_include = st.text_area(
                 "I want to include only…", max_chars=2000,
                 **_sticky("jev_include", str(jev_include or "")),
@@ -362,8 +371,10 @@ def _render_sidebar(providers, default_provider, defaults, prompt_types):
                 help="Blank: no additional exclusions. Exclusions take priority over inclusions, including mixed passages.",
             )
             st.caption("Matching passages are kept in order, targeting 35% of the original text by default. No matches means no LLM call.")
-            if not enabled({"use_jev_prefiltering": True, "visual": visual, "prompt_type": prompt_type}):
-                st.warning("Visual mode and grammar correction bypass JEV; include/exclude rules will not be applied.")
+            st.warning(
+                "JEV can send text and your rules to the scoring provider, including for text and audio files. "
+                "For direct video input or grammar correction, JEV rules will not be applied."
+            )
 
         # -- YAML editor --
         with st.expander("Edit config"):
@@ -584,7 +595,8 @@ def _render_url_tab(sidebar, file_config):
     except ValueError:
         st.warning("Invalid URL")
         return
-    st.caption(_run_note(sidebar, video_url, source_type))
+    if video_url:
+        st.caption(_run_note(sidebar, video_url, source_type))
     if url_btn and video_url:
         if not video_url.startswith("http"):
             st.warning("URL must start with http or https")
