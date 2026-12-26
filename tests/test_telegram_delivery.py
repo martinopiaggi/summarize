@@ -473,6 +473,73 @@ def test_journal_write_failure_neither_runs_nor_confirms_job(tmp_path, config_pa
     assert not api.sent("getUpdates") and not core.configs and not bot.journal.load()
 
 
+@pytest.mark.parametrize("pause", ["initial_status", "download_status", "download"])
+def test_interrupt_during_preparation_prevents_new_work(tmp_path, config_path, pause):
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    voice = {"file_id": "file", "file_unique_id": "id", "file_size": 5}
+    bot.handle_update({"update_id": 5, "message": message(voice=voice)})
+    job = bot.queue.snapshot()[1][0]
+    blocked, release = threading.Event(), threading.Event()
+    edit, download = bot.sender.edit_plain, api.download_file
+
+    def block_at(step):
+        if step == pause:
+            blocked.set()
+            release.wait(5)
+
+    def slow_edit(*args, **kwargs):
+        block_at("download_status" if "Downloading" in args[2] else "initial_status")
+        return edit(*args, **kwargs)
+
+    def slow_download(*args, **kwargs):
+        path = download(*args, **kwargs)
+        block_at("download")
+        return path
+
+    bot.sender.edit_plain = slow_edit
+    api.download_file = slow_download
+    worker = threading.Thread(target=bot.queue.run_pending)
+    worker.start()
+    try:
+        assert blocked.wait(5) and bot.runner.interrupt(job)
+    finally:
+        release.set()
+        worker.join(5)
+    assert not worker.is_alive() and job.stage == "interrupted"
+    assert not core.configs and not api.sent("sendRichMessage")
+    assert len(api.sent("download")) == (1 if pause == "download" else 0)
+    assert not bot.runner.job_dir(job.id).exists()
+
+
+def test_shutdown_interrupts_preparation_before_confirming_offset(tmp_path, config_path):
+    core = FakeCore()
+    bot, api = make_bot(tmp_path, config_path, core=core)
+    blocked, release, finished = threading.Event(), threading.Event(), threading.Event()
+    edit, call, execute = bot.sender.edit_plain, api.call, bot.queue._execute
+
+    def slow_status(*args, **kwargs):
+        if "Summarizing" in args[2]:
+            blocked.set()
+            release.wait(5)
+        return edit(*args, **kwargs)
+
+    def confirm(name, params=None, **kwargs):
+        if name == "getUpdates":
+            release.set()
+            finished.wait(5)
+        return call(name, params, **kwargs)
+
+    bot.sender.edit_plain = slow_status
+    api.call = confirm
+    bot.queue._execute = lambda job: (execute(job), finished.set())
+    stop_polling_after(api, [{"update_id": 5, "message": message(VIDEO)}], lambda: blocked.wait(5))
+    with pytest.raises(KeyboardInterrupt):
+        bot.run_forever()
+    assert blocked.is_set() and finished.is_set()
+    assert not core.configs and not api.sent("sendRichMessage")
+
+
 def test_shutdown_reports_running_and_queued_jobs(tmp_path, config_path):
     started, release, finished = threading.Event(), threading.Event(), threading.Event()
 

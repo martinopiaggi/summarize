@@ -68,7 +68,7 @@ class Job:
     restyle_of: Optional["Result"] = None  # repeat this job's settings and transcript...
     prompt_type: str = ""  # ...in this style
     status_message_id: Optional[int] = None
-    stage: str = "queued"  # then running, delivering; or interrupted by a shutdown
+    stage: str = "queued"  # then preparing, running, delivering; or interrupted by a shutdown
     id: str = field(default_factory=lambda: secrets.token_hex(4))
 
     def describe(self) -> str:
@@ -260,8 +260,11 @@ class StatusReporter:
     def start(self) -> None:
         self._started = time.monotonic()
         self.flush()
-        self._thread = threading.Thread(target=self._loop, name=f"status-{self.job.id}", daemon=True)
-        self._thread.start()
+        if self._stop.is_set():
+            return
+        thread = threading.Thread(target=self._loop, name=f"status-{self.job.id}", daemon=True)
+        thread.start()
+        self._thread = thread
 
     def flush(self) -> None:
         if self.job.status_message_id and not self._stop.is_set():
@@ -365,10 +368,12 @@ class JobRunner:
 
     def run(self, job: Job) -> None:
         reporter = StatusReporter(self.sender, job)
-        if not self._enter_stage(job, "running", reporter):
+        if not self._enter_stage(job, "preparing", reporter):
             return
-        reporter.start()
         try:
+            reporter.start()
+            if job.stage == "interrupted":
+                return
             result = self._summarize(job, reporter)
             if result and self._enter_stage(job, "delivering"):
                 self.deliver(result)
@@ -385,6 +390,11 @@ class JobRunner:
             self._reporter = reporter
             self.journal.put(job.id, job.journal_entry())
         return True
+
+    def _check_interrupted(self, job: Job) -> None:
+        with self._stage_lock:
+            if job.stage == "interrupted":
+                raise SummarizerError("Job interrupted during preparation")
 
     # ── generation ──
 
@@ -409,6 +419,7 @@ class JobRunner:
                 config, merged = build_job_config(
                     file_config, chat, location, job.source.type_of_source, overrides
                 )
+            self._check_interrupted(job)
             config["cache_scope"] = f"telegram:{job.chat_id}"
             if job.source.kind != "url":  # the path is new for every job, the identity is not
                 config["cache_source_id"] = job.source.local_name()
@@ -432,6 +443,10 @@ class JobRunner:
 
             set_progress_callback(reporter.progress)
             try:
+                # Commit to execution under the same lock as interrupt(), after
+                # all blocking preparation. Never hold the lock over a provider call.
+                if not self._enter_stage(job, "running", reporter):
+                    return None
                 summary = self.core_main(config)
             finally:
                 clear_progress_callback()
@@ -488,6 +503,7 @@ class JobRunner:
             if config.get("cache_transcript", True) and not config.get("refresh"):
                 if get_cached_transcript(config)[0] is not None:
                     return
+        self._check_interrupted(job)
         ensure_private_dir(self.options.work_dir)
         ensure_private_dir(self.job_dir(job.id))
         if source.kind == "text":
@@ -497,8 +513,10 @@ class JobRunner:
             raise SummarizerError(too_big_message(source.file_size, self.options))
         reporter.progress("Downloading the file from Telegram", "PROCESSING")
         reporter.flush()
+        self._check_interrupted(job)
         try:
             self.api.download_file(source.file_id, path, max_bytes=self.options.max_file_bytes)
+            self._check_interrupted(job)
         except TelegramError as exc:
             if "too big" in exc.description.lower() or "larger than" in exc.description.lower():
                 raise SummarizerError(too_big_message(source.file_size, self.options)) from None
@@ -599,7 +617,7 @@ class JobRunner:
         with self._stage_lock:
             if job.stage == "delivering":
                 return False
-            was_running, job.stage = job.stage == "running", "interrupted"
+            was_running, job.stage = job.stage in ("preparing", "running"), "interrupted"
             reporter = self._reporter
         if was_running and reporter:
             reporter.stop()

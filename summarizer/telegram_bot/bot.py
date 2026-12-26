@@ -183,6 +183,10 @@ class SummarizeBot:
     def _shut_down(self, offset: Optional[int]) -> None:
         """Tell users which jobs were lost; whatever cannot be told now is told at the next start."""
         running, jobs = self.queue.stop()
+        # Stop preparation before a potentially slow getUpdates can let it
+        # advance into the pipeline. An ongoing delivery may still finish.
+        running_entry = running.journal_entry() if running else None
+        delivering = running and not self.runner.interrupt(running)
         if offset is not None:
             # Confirm the updates handled so far: Telegram would deliver them
             # again at the next start and their jobs would run twice.
@@ -194,13 +198,8 @@ class SummarizeBot:
                 self.journal.confirm(offset)
             except TelegramError as exc:
                 logger.warning("Could not confirm the last updates: %s", exc.description)
-        delivering = False
-        if running:
-            entry = running.journal_entry()
-            if self.runner.interrupt(running):
-                self._report_interruption(running.id, entry)
-            else:
-                delivering = True
+        if running and running_entry and not delivering:
+            self._report_interruption(running.id, running_entry)
         for job in jobs:
             entry = job.journal_entry()
             self.runner.interrupt(job)
