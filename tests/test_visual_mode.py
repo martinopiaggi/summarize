@@ -600,6 +600,39 @@ class TestPayloadGuard:
 
 
 class TestProcessVideoSegments:
+    def test_rejection_on_resume_preserves_cached_segments_and_skips_misses(self, tmp_path):
+        import asyncio
+
+        from summarizer import reuse
+        from summarizer.exceptions import APIError, ProviderRejected, UncertainRequest
+
+        segments = [
+            {"index": i, "total": 6, "path": f"{i}.mp4", "timestamp": str(i), "end_timestamp": str(i + 1)}
+            for i in range(1, 7)
+        ]
+        config = {"source_url_or_path": "clip.mp4", "cache_scope": str(tmp_path), "output_dir": str(tmp_path)}
+        resumed = config.copy()
+        replies = [
+            APIError("try later"), "second", "third", UncertainRequest("timeout"),
+            APIError("try later"), APIError("try later"),
+            ProviderRejected("denied"),
+        ]
+        try:
+            with patch("summarizer.visual_api.process_video", side_effect=replies) as send:
+                with reuse.job(config):
+                    asyncio.run(process_video_segments(config, segments, {}))
+                send.reset_mock()
+                with reuse.job(resumed):
+                    result = asyncio.run(process_video_segments(resumed, segments, {}))
+                send.assert_awaited_once()
+                assert send.await_args.args[1] == "1.mp4"
+                assert resumed["incomplete"] and result[1:3] == [("2", "second"), ("3", "third")]
+                assert [section["status"] for section in resumed["sections"]] == [
+                    "failed", "complete", "complete", "uncertain", "skipped", "skipped",
+                ]
+        finally:
+            reuse.clear_cache(config["cache_scope"], config)
+
     def test_direct_google_openai_endpoint_rejected_for_visual_mode(self):
         import asyncio
 

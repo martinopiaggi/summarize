@@ -6,7 +6,7 @@ import re
 from . import reuse
 from .chat import request_chat
 from .config import DEFAULT_CONFIG
-from .exceptions import APIError, ConfigurationError
+from .exceptions import APIError, ConfigurationError, ProviderRejected
 from .openai_video import summarize_openai_video, uses_openai_files
 from .progress import print_status
 from .prompts import load_prompt_template
@@ -97,18 +97,17 @@ async def process_video(config: dict, video_path: str, profile: dict, max_retrie
     return await request_chat(config, payload, timeout=300, max_retries=max_retries)
 
 
-async def process_video_segments(config: dict, segments: list[dict], profile: dict, max_retries: int = 3):
-    from .exceptions import ProviderRejected
+class _SegmentSkipped(APIError):
+    """A cache miss after the provider rejected an earlier segment."""
 
+
+async def process_video_segments(config: dict, segments: list[dict], profile: dict, max_retries: int = 3):
     sections = Sections(config)
     stopped = False
     for segment in segments:
         start, end = segment["timestamp"], segment["end_timestamp"]
         number = f"{segment['index']}/{segment['total']}"
         label = f"segment {number}"
-        if stopped:
-            sections.add(segment["index"], start, label, APIError("not attempted"), skipped=True)
-            continue
         job = dict(
             config,
             visual_segment_start=start,
@@ -120,7 +119,9 @@ async def process_video_segments(config: dict, segments: list[dict], profile: di
             f"Processing visual segment {number} ({start}-{end})", "PROCESSING", config.get("verbose", False)
         )
 
-        async def submit(job=job, path=segment["path"]):
+        async def submit(job=job, path=segment["path"], stopped=stopped):
+            if stopped:
+                raise _SegmentSkipped("not attempted")
             return await process_video(job, path, profile, max_retries=max_retries)
 
         try:
@@ -139,8 +140,11 @@ async def process_video_segments(config: dict, segments: list[dict], profile: di
             if not summary.strip() and config.get("prompt_type") != "Concise Tweets":
                 raise APIError("Empty video summary")
             sections.add(segment["index"], start, label, summary)
+        except _SegmentSkipped as exc:
+            sections.add(segment["index"], start, label, exc, skipped=True)
         except (APIError, OSError) as exc:
-            stopped = isinstance(exc, ProviderRejected)
+            if isinstance(exc, ProviderRejected):
+                stopped = True
             sections.add(segment["index"], start, label, exc)
             print_status(f"Segment {number}: {sections.records[-1]['error']}", "WARNING", config.get("verbose", False))
     return sections.finish()
