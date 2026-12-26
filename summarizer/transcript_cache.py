@@ -43,9 +43,15 @@ class _Entry(NamedTuple):
     expires_at: float
 
 
+class _Owner(NamedTuple):
+    # Direct cache reads and writes can publish, but have no producer to join.
+    future: Optional[Future] = None
+    refresh: bool = False
+
+
 _lock = threading.Lock()
 _cache: "OrderedDict[str, _Entry]" = OrderedDict()
-_inflight: Dict[str, Future] = {}
+_inflight: Dict[str, _Owner] = {}
 
 
 def _scope(config: dict) -> str:
@@ -185,7 +191,7 @@ def _disk_get(config: dict, key: str):
     return None, None
 
 
-def _disk_put(config: dict, key: str, transcript: str, owner=None) -> bool:
+def _disk_put(config: dict, key: str, transcript: str, owner: _Owner) -> bool:
     """Persist atomically. A disk error must not discard a finished transcript."""
     temporary = None
     try:
@@ -197,7 +203,7 @@ def _disk_put(config: dict, key: str, transcript: str, owner=None) -> bool:
             file.write(transcript)
         path = _disk_cache_path(cache_dir, key)
         with _lock:
-            if owner is not None and _inflight.get(key) is not owner:
+            if _inflight.get(key) is not owner:
                 return False
             os.replace(temporary, path)
         temporary = None
@@ -251,20 +257,26 @@ def get_cached_transcript(config: dict) -> Tuple[Optional[str], str, str]:
 
     with _lock:
         transcript = _memory_get(key)
-    if transcript is not None:
-        return transcript, key, "memory"
+        if transcript is not None:
+            return transcript, key, "memory"
+        # A display lookup must not displace or wait for a producer.
+        owner = _Owner()
+        _inflight.setdefault(key, owner)
 
-    transcript, remaining = _disk_get(config, key)
-    if transcript is not None:
+    try:
+        transcript, remaining = _disk_get(config, key)
+        if transcript is None:
+            return None, key, "miss"
         with _lock:
-            _memory_put(config, key, transcript, remaining)
+            if _inflight.get(key) is owner:
+                _memory_put(config, key, transcript, remaining)
         return transcript, key, "disk"
-
-    return None, key, "miss"
+    finally:
+        _release(key, owner)
 
 
 def put_cached_transcript(config: dict, transcript: str) -> Tuple[str, bool]:
-    """Store a transcript in the cache.
+    """Store a transcript unless a refresh already owns this key.
 
     Returns:
         (cache_key, wrote_to_disk)
@@ -274,8 +286,15 @@ def put_cached_transcript(config: dict, transcript: str) -> Tuple[str, bool]:
     if identity is None:
         return key, False
     with _lock:
+        current = _inflight.get(key)
+        if current and current.refresh:
+            return key, False
         _memory_put(config, key, transcript)
-    return key, _disk_put(config, key, transcript)
+        owner = _inflight[key] = _Owner()
+    try:
+        return key, _disk_put(config, key, transcript, owner)
+    finally:
+        _release(key, owner)
 
 
 def get_or_produce_transcript(
@@ -283,8 +302,8 @@ def get_or_produce_transcript(
 ) -> Tuple[str, str, str]:
     """Return a cached transcript or run ``produce`` once per key.
 
-    Concurrent callers for the same key wait for the first one and share its
-    result or error. ``refresh`` skips stored entries and replaces them.
+    Concurrent callers share the producer's result or error. ``refresh``
+    supersedes an ordinary lookup but shares another in-flight refresh.
 
     Returns:
         (transcript, cache_key, cache_source) where cache_source is ``"memory"``,
@@ -298,16 +317,22 @@ def get_or_produce_transcript(
 
     refresh = bool(config.get("refresh"))
     with _lock:
-        cached = None if refresh else _memory_get(key)
-        if cached is not None:
-            return cached, key, "memory"
-        future = _inflight.get(key)
-        is_producer = future is None
-        if is_producer:
-            future = _inflight[key] = Future()
+        current = _inflight.get(key)
+        if current and current.refresh:
+            shared = current.future
+        elif refresh:
+            shared = None
+        else:
+            cached = _memory_get(key)
+            if cached is not None:
+                return cached, key, "memory"
+            shared = current.future if current else None
+        if shared is None:
+            future = Future()
+            owner = _inflight[key] = _Owner(future, refresh)
 
-    if not is_producer:
-        return future.result(), key, "shared"
+    if shared is not None:
+        return shared.result(), key, "shared"
 
     try:
         transcript, remaining = (None, None) if refresh else _disk_get(config, key)
@@ -320,28 +345,28 @@ def get_or_produce_transcript(
             source == "disk" or _build_cache_key(config) == key
         )
         with _lock:
-            # Clearing the cache drops the in-flight entry, so a late result is not stored.
-            storable = storable and _inflight.get(key) is future
+            # Clear or refresh can revoke ownership while a caller is working.
+            storable = storable and _inflight.get(key) is owner
             if storable:
                 _memory_put(config, key, transcript, remaining)
         if storable and source != "disk":
-            source = "stored to disk" if _disk_put(config, key, transcript, future) else "stored"
+            source = "stored to disk" if _disk_put(config, key, transcript, owner) else "stored"
     except BaseException as exc:
-        _release(key, future)
+        _release(key, owner)
         # Interrupting one caller must not interrupt the others.
         future.set_exception(
             exc if isinstance(exc, Exception)
             else TranscriptError("The shared transcription was interrupted; try again")
         )
         raise
-    _release(key, future)
+    _release(key, owner)
     future.set_result(transcript)
     return transcript, key, source
 
 
-def _release(key: str, future: Future) -> None:
+def _release(key: str, owner: _Owner) -> None:
     with _lock:
-        if _inflight.get(key) is future:
+        if _inflight.get(key) is owner:
             del _inflight[key]
 
 

@@ -125,6 +125,17 @@ def test_refresh_fetches_again_and_replaces_memory_and_disk(tmp_path):
     assert fetch.call_count == 2
 
 
+def test_disabled_refresh_leaves_memory_and_disk_alone(tmp_path):
+    config = url_config(cache_transcript_dir=str(tmp_path))
+    transcript_cache.put_cached_transcript(config, "old")
+    with patch(FETCH, return_value="uncached"):
+        disabled = {**config, "cache_transcript": False, "refresh": True}
+        assert transcription.get_transcript(disabled) == "uncached"
+    assert lookup(config) == "old"
+    transcript_cache.clear_cache()
+    assert lookup(config) == "old"
+
+
 def test_clear_only_affects_the_named_scope(tmp_path):
     mine = url_config(cache_scope="mine", cache_transcript_dir=str(tmp_path))
     yours = {**mine, "cache_scope": "yours"}
@@ -153,8 +164,9 @@ def test_local_disk_clear_removes_files_from_before_scopes(tmp_path):
     assert not legacy.exists()
 
 
-def test_clear_during_production_prevents_late_storage(tmp_path):
-    config = url_config(cache_transcript_dir=str(tmp_path))
+@pytest.mark.parametrize("refresh", [False, True])
+def test_clear_during_production_prevents_late_storage(tmp_path, refresh):
+    config = url_config(cache_transcript_dir=str(tmp_path), refresh=refresh)
 
     def fetch(_config):
         transcript_cache.clear_cache("local")
@@ -208,6 +220,88 @@ def test_simultaneous_misses_use_one_producer(extra):
     results, fetch = run_together(url_config(**extra), lambda _: "text")
     assert results == ["text"] * 4
     fetch.assert_called_once()
+
+
+def assert_refreshed_in_memory_and_on_disk(config):
+    value, key, source = transcript_cache.get_cached_transcript(config)
+    assert (value, source) == ("new", "memory")
+    transcript_cache.clear_cache()
+    assert transcript_cache.get_cached_transcript(config) == ("new", key, "disk")
+
+
+@pytest.mark.parametrize("read", [transcription.get_transcript, lookup])
+def test_refresh_supersedes_a_pending_disk_read(tmp_path, read):
+    config = url_config(cache_transcript_dir=str(tmp_path))
+    transcript_cache.put_cached_transcript(config, "old")
+    transcript_cache.clear_cache()
+    reading, release = threading.Event(), threading.Event()
+    disk_get = transcript_cache._disk_get
+
+    def paused_read(config, key):
+        entry = disk_get(config, key)
+        reading.set()
+        assert release.wait(5)
+        return entry
+
+    with patch.object(transcript_cache, "_disk_get", paused_read), \
+         patch(FETCH, return_value="new") as fetch, ThreadPoolExecutor(2) as pool:
+        ordinary = pool.submit(read, config)
+        try:
+            assert reading.wait(5)
+            refresh = pool.submit(transcription.get_transcript, {**config, "refresh": True})
+            assert refresh.result(5) == "new"
+        finally:
+            release.set()
+        assert ordinary.result(5) == "old"
+    fetch.assert_called_once()
+    assert_refreshed_in_memory_and_on_disk(config)
+
+
+@pytest.mark.parametrize("direct", [False, True])
+def test_refresh_supersedes_a_pending_disk_write(tmp_path, direct):
+    config = url_config(cache_transcript_dir=str(tmp_path))
+    writing, release = threading.Event(), threading.Event()
+    disk_put = transcript_cache._disk_put
+
+    def paused_write(config, key, transcript, *args):
+        if transcript == "old":
+            writing.set()
+            assert release.wait(5)
+        return disk_put(config, key, transcript, *args)
+
+    def fetch(config):
+        return "new" if config.get("refresh") else "old"
+
+    with patch.object(transcript_cache, "_disk_put", paused_write), \
+         patch(FETCH, fetch), ThreadPoolExecutor(2) as pool:
+        if direct:
+            ordinary = pool.submit(transcript_cache.put_cached_transcript, config, "old")
+        else:
+            ordinary = pool.submit(transcription.get_transcript, config)
+        try:
+            assert writing.wait(5)
+            refresh = pool.submit(transcription.get_transcript, {**config, "refresh": True})
+            assert refresh.result(5) == "new"
+        finally:
+            release.set()
+        ordinary.result(5)
+    assert_refreshed_in_memory_and_on_disk(config)
+
+
+def test_direct_cache_access_does_not_displace_an_active_refresh(tmp_path):
+    config = url_config(cache_transcript_dir=str(tmp_path))
+    key, _ = transcript_cache.put_cached_transcript(config, "old")
+    transcript_cache.clear_cache()
+
+    def fetch(_config):
+        assert lookup(config) == "old"
+        assert transcript_cache.put_cached_transcript(config, "late") == (key, False)
+        assert lookup(config) == "old"
+        return "new"
+
+    with patch(FETCH, fetch):
+        assert transcription.get_transcript({**config, "refresh": True}) == "new"
+    assert_refreshed_in_memory_and_on_disk(config)
 
 
 def test_failure_releases_waiters_and_is_not_cached():
