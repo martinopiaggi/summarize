@@ -130,16 +130,25 @@ def audio_tempo_filter(playback_speed: float) -> str:
     return ",".join(stages)
 
 
-def _has_readable_audio(path: str) -> bool:
-    command = ["ffmpeg", "-v", "error", "-i", path, "-map", "0:a:0", "-t", "1", "-f", "null", "-"]
-    return subprocess.run(command, capture_output=True).returncode == 0
+def _is_local_conversion_error(detail: str, output_path: str) -> bool:
+    # A readable prefix doesn't rule out corrupt packets later in the download.
+    # Only explicit resource, output or FFmpeg installation errors stop fallback.
+    detail = detail.lower()
+    output = str(output_path).lower()
+    return any(message in detail for message in (
+        "no space left on device", "disk quota exceeded", "read-only file system",
+        "permission denied", "too many open files", "cannot allocate memory",
+        f"{output}: no such file or directory", f"{output}: is a directory",
+        "unknown encoder", "encoder not found", "automatic encoder selection failed",
+        "no such filter", "filter not found",
+    ))
 
 
 def process_audio_file(
     input_path: str, output_path: str, playback_speed: float = 1.0
 ) -> None:
     tempo = audio_tempo_filter(playback_speed)
-    command = ["ffmpeg", "-y", "-i", input_path, "-vn"]
+    command = ["ffmpeg", "-v", "error", "-y", "-i", input_path, "-vn"]
     if tempo:
         command.extend(["-filter:a", tempo])
     command.extend([
@@ -151,9 +160,10 @@ def process_audio_file(
     try:
         subprocess.run(command, check=True, capture_output=True)
     except subprocess.CalledProcessError as e:
-        # Unusable media may be fixed by another download; anything else is a local problem.
-        error_type = AudioConversionError if _has_readable_audio(input_path) else AudioProcessingError
         detail = e.stderr.decode(errors="replace") if e.stderr else str(e)
+        error_type = (
+            AudioConversionError if _is_local_conversion_error(detail, output_path) else AudioProcessingError
+        )
         raise error_type(f"Failed to process audio: {detail}") from e
     except OSError as e:
         raise AudioConversionError(f"Could not run FFmpeg: {e}") from e

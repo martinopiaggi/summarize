@@ -32,24 +32,17 @@ def _manager(*fetchers):
     return manager
 
 
-def _ffmpeg(convert, probe=0):
-    """Fake FFmpeg: ``convert`` runs for conversions, ``probe`` is the input check's exit code."""
-
-    def run(command, **kwargs):
-        if command[-1] == "-":
-            return subprocess.CompletedProcess(command, probe)
-        return convert(command)
-
-    return patch("subprocess.run", side_effect=run)
+def _ffmpeg(convert):
+    return patch("subprocess.run", side_effect=lambda command, **kwargs: convert(command))
 
 
 def _write_output(command):
     Path(command[-1]).write_bytes(b"mp3")
 
 
-def _exit_1(command):
+def _exit_1(command, stderr=b"No space left on device"):
     Path(command[-1]).write_bytes(b"partial")
-    raise subprocess.CalledProcessError(1, command, stderr=b"No space left on device")
+    raise subprocess.CalledProcessError(1, command, stderr=stderr)
 
 
 def _missing(command):
@@ -58,11 +51,14 @@ def _missing(command):
 
 @pytest.mark.parametrize("convert, message", [
     (_missing, "Could not run FFmpeg"), (_exit_1, "No space left"),
+    (lambda cmd: _exit_1(cmd, b"Unknown encoder 'libmp3lame'"), "Unknown encoder"),
+    (lambda cmd: _exit_1(cmd, b"Error opening output files: Permission denied"), "Permission denied"),
 ])
 def test_local_conversion_failure_does_not_download_again(convert, message, tmp_path):
     first, second, third = _raw_fetch(), _raw_fetch(), _raw_fetch()
-    with _ffmpeg(convert), pytest.raises(AudioConversionError, match=message):
+    with _ffmpeg(convert) as run, pytest.raises(AudioConversionError, match=message):
         _manager(first, second, third).download_audio(URL, temp_dir=str(tmp_path))
+    run.assert_called_once()
     first.assert_called_once()
     second.assert_not_called()
     third.assert_not_called()
@@ -86,18 +82,50 @@ def test_conversion_failure_after_fallback_stops(tmp_path):
     third.assert_not_called()
 
 
-def test_unreadable_media_falls_back(tmp_path):
+@pytest.mark.parametrize("stderr", [b"Invalid data found when processing input", b"Conversion failed!"])
+def test_unreadable_or_unclassified_media_falls_back(tmp_path, stderr):
     fetches = []
 
     def convert(command):
         fetches.append(command)
-        return _exit_1(command) if len(fetches) == 1 else _write_output(command)
+        if len(fetches) == 1:
+            _exit_1(command, stderr)
+        _write_output(command)
 
     second = _raw_fetch()
-    with _ffmpeg(convert, probe=1):
+    with _ffmpeg(convert):
         path = _manager(_raw_fetch(), second).download_audio(URL, temp_dir=str(tmp_path))
     second.assert_called_once()
     assert list(tmp_path.iterdir()) == [Path(path)]
+
+
+def test_late_aac_corruption_falls_back(tmp_path):
+    tone = tmp_path / "tone.m4a"
+    try:
+        subprocess.run(
+            ["ffmpeg", "-f", "lavfi", "-i", "sine=duration=12", "-c:a", "aac",
+             "-movflags", "+faststart", str(tone)],
+            check=True, capture_output=True,
+        )
+    except FileNotFoundError:
+        pytest.skip("FFmpeg not installed")
+    # Faststart keeps the sample table ahead of the packets we overwrite.
+    data = tone.read_bytes()
+    damaged = tmp_path / "damaged.m4a"
+    cut = len(data) // 4
+    damaged.write_bytes(data[:cut] + bytes(len(data) - cut))
+    subprocess.run(
+        ["ffmpeg", "-xerror", "-i", str(damaged), "-t", "1", "-f", "null", "-"],
+        check=True, capture_output=True,
+    )
+
+    replacement = MagicMock(return_value=str(tone))
+    third = MagicMock(side_effect=AssertionError("unexpected third download"))
+    manager = _manager(MagicMock(return_value=str(damaged)), replacement, third)
+    path = Path(manager.download_audio(URL, temp_dir=str(tmp_path)))
+    replacement.assert_called_once()
+    assert path.stat().st_size > 0
+    assert list(tmp_path.iterdir()) == [path]
 
 
 def test_invalid_speed_is_rejected_before_downloading(tmp_path):
