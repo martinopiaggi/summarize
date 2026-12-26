@@ -164,12 +164,13 @@ def _parse_answer(result: Any, base_url: str) -> str:
         raise _status_error(code if isinstance(code, int) else 200, result)
 
     content = parse_response_content(result, base_url)
+    content = finish_answer(content, result["choices"][0].get("finish_reason"))
     citations = result.get("citations")
-    if content and isinstance(citations, list):
-        content += "\n\nSources:\n" + "".join(
-            f"{index}. {citation}\n" for index, citation in enumerate(citations, start=1)
+    if content and isinstance(citations, list) and citations:
+        content += "\n\nSources:\n" + "\n".join(
+            f"{index}. {citation}" for index, citation in enumerate(citations, start=1)
         )
-    return finish_answer(content, result["choices"][0].get("finish_reason"))
+    return content
 
 
 @asynccontextmanager

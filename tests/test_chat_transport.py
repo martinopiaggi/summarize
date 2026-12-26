@@ -250,10 +250,22 @@ def test_perplexity_only_loses_a_fence_around_the_whole_answer(content, expected
     assert parsed == (expected or content)
 
 
-def test_citations_are_listed_after_the_answer():
-    body = answer("one", citations=["https://a.example"])
+@pytest.mark.parametrize("citations", [[], ["https://a.example"]])
+def test_citations_cannot_mask_a_request_for_input(citations):
+    body = answer("Please provide the transcript.", citations=citations)
+    error, calls, _ = run_sections({"A": [(200, body)]}, "A")
+    assert isinstance(error, APIError) and "missing input" in str(error)
+    assert calls == ["A"]
+
+
+@pytest.mark.parametrize(
+    "citations, expected",
+    [([], "one"), (["https://a.example"], "one\n\nSources:\n1. https://a.example")],
+)
+def test_citations_are_listed_after_the_answer(citations, expected):
+    body = answer("one", citations=citations)
     result, _, _ = run_sections({"A": [(200, body)]}, "A")
-    assert result[0][1] == "one\n\nSources:\n1. https://a.example"
+    assert result[0][1] == expected
 
 
 def test_long_paragraphs_split_at_sentence_then_word_then_limit():
