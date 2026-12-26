@@ -4,7 +4,7 @@ import asyncio
 from contextlib import nullcontext
 import aiohttp
 import logging
-from typing import Dict, List, Tuple, Any
+from typing import Dict, Iterator, List, Tuple, Any
 from urllib.parse import urlsplit, urlunsplit
 from .chat import (
     REJECTED_STATUSES,
@@ -55,6 +55,30 @@ def _split_paragraph(paragraph: str, limit: int) -> List[str]:
     return pieces
 
 
+def _iter_chunks(text: str, chunk_size: int) -> Iterator[Tuple[str, str]]:
+    """Yield each chunk with its source time if it starts mid-caption."""
+    chunk_size = max(MIN_CHUNK_SIZE, chunk_size)
+    current_chunk = []
+    current_size = 0
+    continuation_time = ""
+
+    for paragraph in text.split("\n"):
+        for index, piece in enumerate(_split_paragraph(paragraph, chunk_size)):
+            piece_size = len(piece) + 1
+            if current_chunk and current_size + piece_size > chunk_size:
+                yield continuation_time, "\n".join(current_chunk)
+                current_chunk = []
+                current_size = 0
+                # Only a split within the original line carries its caption time.
+                match = _LINE_TIMESTAMP_RE.match(paragraph) if index else None
+                continuation_time = match.group(1) if match else ""
+            current_chunk.append(piece)
+            current_size += piece_size
+
+    if current_chunk:
+        yield continuation_time, "\n".join(current_chunk)
+
+
 def chunk_text(text: str, chunk_size: int) -> List[str]:
     """
     Split text into chunks while preserving paragraph boundaries.
@@ -67,49 +91,7 @@ def chunk_text(text: str, chunk_size: int) -> List[str]:
     Returns:
         List of text chunks
     """
-    chunk_size = max(MIN_CHUNK_SIZE, chunk_size)
-        
-    paragraphs = [
-        piece
-        for paragraph in text.split('\n')
-        for piece in _split_paragraph(paragraph, chunk_size)
-    ]
-    chunks = []
-    current_chunk = []
-    current_size = 0
-    
-    for para in paragraphs:
-        para_size = len(para) + 1
-        if current_size + para_size > chunk_size and current_chunk:
-            chunks.append('\n'.join(current_chunk))
-            current_chunk = [para]
-            current_size = para_size
-        else:
-            current_chunk.append(para)
-            current_size += para_size
-            
-    if current_chunk:
-        chunks.append('\n'.join(current_chunk))
-        
-    # Merge small chunks
-    merged_chunks = []
-    temp_chunk = []
-    temp_size = 0
-    
-    for chunk in chunks:
-        if temp_size + len(chunk) < chunk_size/2:
-            temp_chunk.append(chunk)
-            temp_size += len(chunk)
-        else:
-            if temp_chunk:
-                merged_chunks.append('\n'.join(temp_chunk))
-            temp_chunk = [chunk]
-            temp_size = len(chunk)
-            
-    if temp_chunk:
-        merged_chunks.append('\n'.join(temp_chunk))
-        
-    return merged_chunks
+    return [chunk for _, chunk in _iter_chunks(text, chunk_size)]
 
 
 def extract_and_clean_chunks(text: str, chunk_size: int) -> List[Tuple[str, str]]:
@@ -124,14 +106,12 @@ def extract_and_clean_chunks(text: str, chunk_size: int) -> List[Tuple[str, str]
         List of (timestamp, chunk_text) tuples
     """
     timestamp_pattern = re.compile(r'(\d{2}:\d{2}:\d{2})')
-    chunks = chunk_text(text, chunk_size)
     chunk_data = []
     line_timestamp = ""
     
-    for chunk in chunks:
+    for continuation_time, chunk in _iter_chunks(text, chunk_size):
         match = timestamp_pattern.search(chunk)
-        # The rest of a split line belongs to the timestamp the line started with.
-        timestamp = match.group(1) if match else line_timestamp
+        timestamp = continuation_time or (match.group(1) if match else line_timestamp)
         chunk_data.append((timestamp, chunk.strip()))
         line_timestamp = (_LINE_TIMESTAMP_RE.findall(chunk) or [line_timestamp])[-1]
         
