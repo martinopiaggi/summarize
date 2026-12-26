@@ -226,10 +226,12 @@ def _transcribe_local_whisper(
                 transcribe_options["language"] = language
             result = model.transcribe(audio_path, **transcribe_options)
         except Exception as e:
-            spinner.stop()
             _unload_local_whisper()  # e.g. out of memory: start clean next time.
             raise TranscriptError(f"Whisper transcription failed: {str(e)}")
-        spinner.stop()
+        finally:
+            # Another job may switch models while this result is formatted.
+            del model
+            spinner.stop()
 
     transcript = "".join(
         f"{format_timestamp(segment['start'])} {segment['text'].strip()}\n"

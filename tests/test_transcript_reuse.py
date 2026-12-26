@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 import time
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -441,6 +442,46 @@ def test_missing_key_still_reaches_the_fallback_sidecar():
     with patch.dict(transcription.SIDECARS, {"transcriptfetch": module}):
         config = url_config(sidecar="transcriptfetch")
         assert transcription.get_transcript(config) == "00:00:00 from sidecar"
+
+
+def test_local_whisper_releases_previous_model_while_formatting(monkeypatch):
+    formatting, release = threading.Event(), threading.Event()
+    previous = None
+
+    class Model:
+        def transcribe(self, audio_path):
+            return {"segments": [{"start": 0, "text": audio_path}]}
+
+    def load_model(size, device):
+        nonlocal previous
+        if size == "tiny":
+            model = Model()
+            previous = weakref.ref(model)
+            return model
+        assert previous() is None
+        return Model()
+
+    def format_timestamp(seconds):
+        if not formatting.is_set():
+            formatting.set()
+            assert release.wait(5)
+        return "00:00:00"
+
+    def run(size):
+        return transcription.transcribe_audio(f"{size}.mp3", "Local Whisper", whisper_model=size)
+
+    torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "whisper", SimpleNamespace(load_model=load_model))
+    monkeypatch.setattr(transcription, "format_timestamp", format_timestamp)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(run, "tiny")
+        try:
+            assert formatting.wait(5)
+            assert pool.submit(run, "base").result(5) == "00:00:00 base.mp3\n"
+        finally:
+            release.set()
+        assert first.result(5) == "00:00:00 tiny.mp3\n"
 
 
 def test_local_whisper_keeps_one_model_and_reloads_after_failure(monkeypatch):
