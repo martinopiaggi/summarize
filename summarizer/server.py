@@ -15,6 +15,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any, BinaryIO, Dict, List, Literal, Optional
+from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -236,9 +237,10 @@ def _cache_scope(request: Request, response: Response, config: dict) -> str:
         token = request.cookies.get("summarize_session")
         if not token or not re.fullmatch(r"[a-f0-9]{64}", token):
             token = secrets.token_hex(32)
+            root_path = quote(request.scope.get("root_path", "").rstrip("/"))
             response.set_cookie(
                 "summarize_session", token, httponly=True, samesite="strict",
-                secure=request.url.scheme == "https", path="/summarize",
+                secure=request.url.scheme == "https", path=f"{root_path}/summarize",
             )
         identity = "session:" + token
     return "http:" + hmac.new(_scope_key(config), identity.encode(), hashlib.sha256).hexdigest()

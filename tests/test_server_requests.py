@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 pytest.importorskip("multipart")
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from summarizer import server
@@ -144,6 +145,19 @@ def test_anonymous_reuse_requires_the_same_session(client, run):
     upload(client)
     first, same, other = [config["cache_scope"] for config in configs(run)]
     assert first == same != other
+
+
+@pytest.mark.parametrize("mount, path", [("/api", "/api/summarize"), ("/my api", "/my%20api/summarize")])
+def test_anonymous_session_follows_the_mounted_summarize_path(run, mount, path):
+    app = FastAPI()
+    app.mount(mount, server.create_app())
+    with TestClient(app) as client:
+        first = client.post(path, json={"source": "a"})
+        client.post(path, json={"source": "a"})
+        client.post(f"{path}/batch", json={"sources": ["a"]})
+    scopes = [config["cache_scope"] for config in configs(run)]
+    assert len(scopes) == 3 and len(set(scopes)) == 1
+    assert f"Path={path}" in first.headers["set-cookie"]
 
 
 def test_callers_with_different_authorization_do_not_share_a_scope(client, run):
