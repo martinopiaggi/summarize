@@ -151,9 +151,9 @@ The OpenAI example above sets a 480 MiB limit and a 600-second ceiling per segme
 - Maximum size per segment: 100 MiB
 - Supported formats: MP4 for direct OpenAI uploads; MP4, MPEG, MOV and WEBM for base64 mode.
 
-The duration limit is a ceiling, not an exact cut point. Cuts allow for frame boundaries at fractional frame rates. Summarize checks the actual duration and size of every prepared segment before sending the first one.
+The duration limit is a ceiling, not an exact cut point. Cuts allow for frame boundaries at fractional frame rates. When splitting variable-frame-rate video with a speed change, the standard encoder preserves frame timing instead of resampling dense passages at the whole-file average rate. Optional compression can still reduce the frame rate. Summarize checks the actual duration and size of every prepared segment before sending the first one.
 
-Preflight checks the actual segments before inference. `visual-max-temp-mb` (default `4096`) limits the combined size of normalized video and completed split files in one job. Leave room for the original download and one in-progress encode as well. This is separate from the cache limit.
+`visual-max-temp-mb` (default `4096` MiB) limits the combined file sizes of normalized video, completed segments and the current encode in one job. Rejected attempts are removed before retrying. An output that reaches the file-size ceiling may be incomplete, so it is not sent to the model. Leave separate space for the original download, other concurrent jobs, filesystem overhead and retained cache files.
 
 For `base64`, the size limit includes encoding expansion: 80 MiB becomes about 107 MiB and won't fit a 100 MiB limit. OpenAI Files uses the MP4 byte count instead (512 MiB hard limit). If a segment is too large, enable automatic compression or lower `visual-chunk-seconds`.
 
