@@ -1,5 +1,6 @@
 # Environment and secrets
 .env
+**/.http-scope-key
 cobalt.env
 
 # Git
