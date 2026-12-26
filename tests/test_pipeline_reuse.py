@@ -382,6 +382,21 @@ def test_clear_during_production_never_republishes_late_work(config, tmp_path):
         assert asyncio.run(reuse.analysis(config, "part", AsyncMock(return_value="new"))) == "new"
 
 
+def test_clear_reports_an_inaccessible_checkpoint_directory(config, monkeypatch):
+    root = reuse._root(config)
+    root.mkdir(parents=True)
+    entries = type(root).iterdir
+
+    def list_directory(path):
+        if path == root:
+            raise PermissionError("unreadable checkpoints")
+        return entries(path)
+
+    monkeypatch.setattr(type(root), "iterdir", list_directory)
+    with pytest.raises(PermissionError, match="unreadable checkpoints"):
+        reuse.clear_cache(config["cache_scope"], config)
+
+
 def test_provider_account_and_source_scope_isolate_answers(config, monkeypatch):
     config.update(visual=False)
     monkeypatch.setattr(core, "get_transcript", lambda job: "shared")

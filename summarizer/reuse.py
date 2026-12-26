@@ -119,8 +119,11 @@ def _forget(config, source=None):
                         _discard(key)
                     else:
                         del items[key]
-        for path in _root(config).glob(f"{source or '*'}-*.json"):
-            path.unlink(missing_ok=True)
+        # Path.glob suppresses permission errors, which would make Clear report false success.
+        with suppress(FileNotFoundError):
+            for path in _root(config).iterdir():
+                if path.match(f"{source or '*'}-*.json"):
+                    path.unlink(missing_ok=True)
 
 
 def clear_cache(scope="local", config=None):
