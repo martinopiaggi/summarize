@@ -23,7 +23,7 @@ After running a source, switch between **Summary** and **Transcript**. The trans
 ## Saved work
 
 - **Run** reuses matching work in this session. After a partial result, check the `[Incomplete: …]` markers and use **Run** to retry eligible gaps. [Uncertain requests](../usage/retry-behavior) are not replayed while their markers remain. Change **Style** first to restyle the same source.
-- **Settings → Clear saved work** clears this session's [cache](caching), not history. The File tab's **Clear** only removes the selected file.
+- **Settings → Clear saved work** clears this session’s [cache](caching) across all output and transcript directories used by this session, not history. If a location is inaccessible, restore access and clear again. The File tab's **Clear** only removes the selected file.
 
 ## Job Lifecycle
 
@@ -48,7 +48,7 @@ stateDiagram-v2
 - **Style** — Summary style from `prompts.json`
 - **Language** — Transcript language: Automatic, English, Spanish, French, German, Italian, Portuguese, Chinese, Japanese, Korean
 - **Output language** — Language of the generated summary; `auto` leaves the prompt unchanged
-- **Use JEV prefiltering** — Reveals the scoring provider and **I want to include only…** / **I want to exclude…** fields. See [JEV Prefiltering](jev-prefiltering).
+- **Use JEV prefiltering** — Reveals the scoring provider and **I want to include only…** / **I want to exclude…** fields. The note beside **Run** tells you whether the current source can send text and rules to a separate scoring provider. Audio and text use transcript mode even when Visual mode is selected. See [JEV Prefiltering](jev-prefiltering).
 
 **Settings** holds the less common options:
 

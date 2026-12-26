@@ -14,6 +14,8 @@ If the third of three video segments fails with HTTP 503, run the same source wi
 
 The [HTTP API](../usage/http-api) accepts `regenerate` and `refresh`. [Telegram](../integrations/telegram) has **Restyle** and can **Send again** without generating a new answer.
 
+Regeneration retires the previous answer for each section it replaces. If a replacement fails, an ordinary run retries the gap rather than combining old and new answers. Concurrent requests can share a provider call already in progress, but regeneration never accepts an old checkpoint from a simultaneous disk lookup.
+
 **After a timeout**, an uncertain request may already have been billed. While its checkpoint exists, a normal run will not replay it. Check the provider before using `--regenerate`, which requests new answers for the whole source. See [Retry Behavior](../usage/retry-behavior).
 
 ## Between CLI invocations

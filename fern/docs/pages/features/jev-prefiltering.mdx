@@ -6,7 +6,7 @@ By default, the app sends the full transcript to the summary model. **JEV prefil
 - **CLI:** Add `--use-jev-prefiltering` to your command
 - **Streamlit GUI:** Check "Use JEV prefiltering" in the left sidebar
 
-The scoring provider and selection fields appear only after it is enabled. Visual mode and grammar-correction prompts bypass it.
+The scoring provider and selection fields appear only after it is enabled. Direct video input and grammar-correction prompts bypass JEV. Text and audio use transcript mode even when the Visual mode checkbox is selected. In transcript mode, JEV can send the source text and your selection rules to the scoring provider before summarization. Check the note next to **Run** for the selected source.
 
 ## Why JEV Prefiltering Exists
 

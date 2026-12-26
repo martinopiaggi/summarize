@@ -76,7 +76,7 @@ Long summaries are split at block boundaries into several messages. If Telegram 
 
 With `keep-history: true`, the bot saves the finished summary **before** sending it. If delivery fails, use **Send again** on the notice or open `/status` to find recent undelivered results. It sends outstanding parts from memory without calling the model. If Telegram didn't confirm a send, check the chat first to avoid duplicates. A failed optional attachment doesn't invalidate the summary; use **Markdown** to request it again.
 
-The buttons depend on the result still being in memory. After a restart, the bot reports interrupted jobs rather than replaying potentially billed requests. Check the chat and saved history before submitting the source again.
+The buttons depend on the result still being in memory. Restyling uses the original result’s retained transcript when available without replacing the current transcript for the source. After a restart, the bot reports interrupted jobs rather than replaying potentially billed requests. If Telegram redelivers a message containing multiple links, the bot skips jobs already accepted from that update. Check the chat and saved history before submitting the source again.
 
 ## Commands
 

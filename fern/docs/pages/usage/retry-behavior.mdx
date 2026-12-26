@@ -10,13 +10,13 @@ Summary requests get **up to three attempts total**, waiting one second before t
 | Direct OpenAI Responses (text and video) | HTTP 429, 500, 502, 503; non-TLS connection failures before sending |
 | LiteLLM (text) | Rate limits and HTTP 429, 502, 503, 529. LiteLLM can report lost connections as 500, so 500 isn't retried. |
 
-A permanent rejection such as an invalid key or exhausted quota stops new requests for queued sections of that job. Already-sent requests may still finish. A bad request, malformed success response or truncated answer isn't retried automatically.
+A permanent rejection such as an invalid key or exhausted quota stops new requests for queued sections of that job. Already-sent requests may still finish. Previously completed sections are still read from cache even if a different section is rejected. A bad request, malformed success response or truncated answer isn't retried automatically.
 
 **Timeouts are not retried automatically.** A lost response, HTTP 408 or 504 can mean the provider already processed and billed the request. With result caching enabled, Summarize records uncertain outcomes separately from successful answers. A normal rerun skips the matching request while that marker exists. Check the provider before using `--regenerate`: this deliberately repeats analysis for the whole source, not just the gap.
 
 For a lost JEV scoring response, use `--refresh` rather than `--regenerate` to request new scores. Refreshing, clearing the cache, expiry or eviction can remove this protection. To keep it across CLI processes, enable [disk checkpoints](../features/caching#between-cli-invocations) before the first run.
 
-OpenAI video retries reuse the same upload. A failed Files upload isn't automatically repeated. If OpenAI explicitly rejects a previously cached ID as `file_not_found`, Summarize re-uploads just that segment once. See [OpenAI upload retention](../features/visual-mode#openai-upload-retention).
+OpenAI video retries reuse the same upload. A failed Files upload is not automatically repeated. An upload timeout happens before generation, so you can retry it with a normal run. If OpenAI explicitly rejects a previously cached ID as `file_not_found`, Summarize re-uploads just that segment once. See [OpenAI upload retention](../features/visual-mode#openai-upload-retention).
 
 ## Partial results
 

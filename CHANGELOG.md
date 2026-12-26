@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Chat Completions, direct OpenAI Responses and LiteLLM limit automatic retries to selected transient failures. Cached uncertainty markers prevent normal reruns from replaying potentially billed generations. Provider-wide rejections stop queued requests.
+- Chat Completions, direct OpenAI Responses and LiteLLM limit automatic retries to selected transient failures. Cached uncertainty markers prevent normal reruns from replaying potentially billed generations and JEV requests. HTTP disk persistence uses a private, server-owned scope key shared across restarts. Provider-wide rejections stop queued requests.
 - `--no-save` writes results to stdout and progress to stderr. Failed or incomplete CLI batches exit nonzero. `--no-visual` and `--no-use-proxy` override configured defaults.
 - Installed packages ship the full starter configuration. PyPI and image publication require tests and a wheel smoke test. Image builds skip docs-only pushes to `main` and cache dependency layers.
 
@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Repeated uploads no longer miss solely because of temporary paths, and changed local files invalidate cached inputs. Shorts and live links can use YouTube captions. Cloud Whisper accepts `GROQ_API_KEY` or `groq` and checks prerequisites before download. Local Whisper reuses a loaded model.
 - Long paragraphs respect the text chunk limit. YouTube timestamps, quoted text, Perplexity Mermaid fences and Raycast Markdown survive formatting and export.
 - Telegram restyles preserve the original settings and transcript association. Commands prioritize links, attachments and replies over incidental text. Streamlit keeps run controls, style choices, current results and history in sync.
-- Fixed `--config PATH`, output filename collisions, repeated API batch config reads and provider discovery for hyphenated keys. Non-default Cobalt URLs take precedence over the environment, and conversion errors no longer restart downloads.
+- Fixed `--config PATH`, output filename collisions, repeated API batch config reads and provider discovery for hyphenated keys. Non-default Cobalt URLs take precedence over the environment. Local conversion failures stop downloads, but corrupt input can still fall back to another source.
 - The HTTP config endpoint redacts `api-key` and `api_key` in both provider settings and defaults. YAML parse errors report the location without quoting configuration values.
 
 ## [0.8.0] - 2026-12-20
