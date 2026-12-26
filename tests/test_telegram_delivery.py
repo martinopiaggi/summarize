@@ -262,6 +262,45 @@ def test_jev_keys_are_not_kept_but_reach_a_restyle(tmp_path, config_path):
     assert core.configs[1]["jev_provider_config"] == core.configs[0]["jev_provider_config"]
 
 
+@pytest.mark.parametrize("persist", [False, True])
+@pytest.mark.parametrize("upload", [False, True])
+def test_old_restyle_does_not_replace_the_current_transcript(tmp_path, config_path, monkeypatch, persist, upload):
+    monkeypatch.delenv("SUMMARIZER_CACHE_PERSIST", raising=False)
+    monkeypatch.delenv("SUMMARIZER_CACHE_DIR", raising=False)
+    if persist:
+        monkeypatch.setenv("SUMMARIZER_CACHE_DIR", str(tmp_path / "transcripts"))
+    source = {"text": VIDEO}
+    if upload:
+        source = {"text": None, "voice": {"file_id": "file", "file_unique_id": "id", "file_size": 5}}
+    versions = iter(["A", "B"])
+    seen, configs = [], []
+
+    def summarize(config):
+        transcript, _, _ = transcript_cache.get_or_produce_transcript(config, lambda: next(versions))
+        seen.append(transcript)
+        configs.append(dict(config))
+        return f"Summary of {transcript}"
+
+    bot, api = make_bot(tmp_path, config_path, core=summarize)
+    run(bot, **source)
+    original = last_result(bot)
+    transcript_cache.clear_cache()
+    transcript_cache.clear_disk_cache(original.config)
+    run(bot, **source)
+    restyle(bot, original, "Research")
+    styled = last_result(bot)
+    assert styled.transcript == "A" and styled.job.source == original.job.source
+    assert styled.config["cache_source_id"] == original.config["cache_source_id"]
+    if not upload:
+        assert configs[2]["source_url_or_path"] == VIDEO
+        assert reuse.source_id(configs[2]) == reuse.source_id(configs[0])
+    if persist:
+        transcript_cache.clear_cache()  # prove the next job gets B from disk
+    run(bot, **source)
+    assert seen == ["A", "B", "A", "B"]
+    assert len(api.sent("download")) == (2 if upload else 0)
+
+
 def test_transcript_belongs_to_the_result_not_to_the_url(tmp_path, config_path):
     bot, api = make_bot(tmp_path, config_path)
     run(bot)
