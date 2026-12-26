@@ -169,6 +169,26 @@ def test_variable_rate_video_keeps_every_frame(tmp_path, runs):
 
 
 @needs_ffmpeg
+def test_slow_split_preserves_dense_frames_of_variable_rate_video(tmp_path, runs):
+    # Two seconds at 30 fps followed by 58 seconds at 1 fps. The ~2 fps
+    # whole-file average is not representative of the opening passage.
+    clip = make_clip(
+        tmp_path / "dense.mp4", seconds=60,
+        options=("-vf", "select='lt(t,2)+not(mod(n,30))'", "-fps_mode", "vfr"),
+    )
+    path, segments = prepare(clip, make_profile(), {"speed": 0.5})
+    assert path == clip and len(segments) > 1
+    frames = run_tool(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "frame=pts_time", "-of", "json", segments[0]["path"]],
+        check=True, capture_output=True, text=True,
+    )
+    timestamps = [float(f["pts_time"]) for f in json.loads(frames.stdout)["frames"]]
+    assert timestamps[:60] == pytest.approx([n / 15 for n in range(60)], abs=0.001)
+    assert sum(frame_count(s["path"]) for s in segments) == frame_count(clip)
+
+
+@needs_ffmpeg
 def test_segment_over_the_limit_is_shortened_without_a_gap(tmp_path, runs, monkeypatch):
     # Unaligned cuts reproduce the original bug: 10 s of 29.97 fps video lasts 10.01 s.
     monkeypatch.setattr(visual, "_frame_boundary", lambda target, *_: target)

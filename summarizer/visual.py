@@ -212,7 +212,7 @@ def probe_video(video_path: str) -> Dict:
 
 
 def _stream_fps(stream: Dict) -> Optional[Fraction]:
-    """Return the exact frame rate, or the average for variable-rate video."""
+    """Return a fixed cadence for frame alignment, or None for variable-rate video."""
     rates = []
     for key in ("r_frame_rate", "avg_frame_rate"):
         try:
@@ -222,7 +222,8 @@ def _stream_fps(stream: Dict) -> Optional[Fraction]:
         if rate > 0:
             rates.append(rate)
     if len(rates) == 2 and abs(rates[0] / rates[1] - 1) > Fraction(1, 100):
-        return rates[1]
+        # The average is neither a frame grid for seeking nor a safe resampling rate.
+        return None
     return rates[0] if rates else None
 
 
@@ -586,6 +587,13 @@ def _encode_segment(
         audio_filters.append(audio_filter)
         if fps:
             filters.append(f"fps={fps}")
+        elif not compress:
+            # Keep scaled timestamps on a fine grid. Write packets in display order
+            # and scale their durations too, so MP4 holds the last sparse frame.
+            cmd.extend([
+                "-fps_mode", "passthrough", "-enc_time_base:v", "1:90000",
+                "-bf", "0", "-bsf:v", f"setts=duration=DURATION/{speed:g}",
+            ])
     if probe.get("audio_codec"):
         # Audio can start just after the seek point, which would push -t past the end.
         audio_filters.append(f"atrim=end={_ffmpeg_seconds(duration)}")
