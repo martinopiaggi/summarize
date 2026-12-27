@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-27
+
 ### Added
 
 - The `openai-vision` preset enables visual mode and defaults to **Distill Wisdom** in the example, Docker and `--init-config` configurations.
@@ -20,24 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Chat Completions, direct OpenAI Responses and LiteLLM limit automatic retries to selected transient failures. Cached uncertainty markers prevent normal reruns from replaying potentially billed generations and JEV requests. HTTP disk persistence uses a private, server-owned scope key shared across restarts. Provider-wide rejections stop queued requests.
 - `--no-save` writes results to stdout and progress to stderr. Failed or incomplete CLI batches exit nonzero. `--no-visual` and `--no-use-proxy` override configured defaults.
 - Installed packages ship the full starter configuration. PyPI and image publication require tests and a wheel smoke test. Image builds skip docs-only pushes to `main` and cache dependency layers.
+- The CLI, HTTP API, Telegram bot and Streamlit share runtime settings and limits: 500–1,000,000 characters per chunk, 1–100 parallel calls and 1–1,000,000 output tokens. Invalid values and unknown default providers now fail early.
+- The HTTP API uses FastAPI 0.128+ and Pydantic 2. Single, batch and upload requests share validation and reject unknown fields with HTTP 422.
+- Audio and visual processing share Drive and Dropbox downloads and playback-speed filters. Each transcription uses a private temporary directory, and local files no longer need an intermediate WAV.
+- The two Raycast commands share request handling, display and PDF export.
 
 ### Fixed
 
-- Visual processing checks segment durations and transport sizes before inference, accounts for base64 expansion, and labels sped-up video in source time. Visual prompts use scenes and on-screen evidence even for silent clips.
+- Visual processing checks segment durations and transport sizes before inference, accounts for base64 expansion, and labels sped-up video in source time. Speed-adjusted splitting preserves dense passages in variable-rate video. Temporary-space limits cover active encodes, including retries.
+- Failed regeneration no longer revives obsolete checkpoints. Streamlit identifies when a separate JEV provider may receive text and clears saved work across the session's cache directories. Telegram skips already accepted jobs when a partially handled update is redelivered.
 - Repeated uploads no longer miss solely because of temporary paths, and changed local files invalidate cached inputs. Shorts and live links can use YouTube captions. Cloud Whisper accepts `GROQ_API_KEY` or `groq` and checks prerequisites before download. Local Whisper reuses a loaded model.
 - Long paragraphs respect the text chunk limit. YouTube timestamps, quoted text, Perplexity Mermaid fences and Raycast Markdown survive formatting and export.
 - Telegram restyles preserve the original settings and transcript association. Commands prioritize links, attachments and replies over incidental text. Streamlit keeps run controls, style choices, current results and history in sync.
 - Fixed `--config PATH`, output filename collisions, repeated API batch config reads and provider discovery for hyphenated keys. Non-default Cobalt URLs take precedence over the environment. Local conversion failures stop downloads, but corrupt input can still fall back to another source.
 - The HTTP config endpoint redacts `api-key` and `api_key` in both provider settings and defaults. YAML parse errors report the location without quoting configuration values.
-
-## [0.8.0] - 2026-12-20
-
-### Changed
-
-- The CLI, HTTP API, Telegram bot and Streamlit share runtime settings and limits: 500–1,000,000 characters per chunk, 1–100 parallel calls and 1–1,000,000 output tokens. Invalid values and unknown default providers now fail early.
-- The HTTP API uses FastAPI 0.128+ and Pydantic 2. Single, batch and upload requests share validation and reject unknown fields with HTTP 422.
-- Audio and visual processing share Drive and Dropbox downloads and playback-speed filters. Each transcription uses a private temporary directory, and local files no longer need an intermediate WAV.
-- The two Raycast commands share request handling, display and PDF export.
 
 ### Removed
 
@@ -167,6 +165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Initial public development: multi-source video ingest, transcript + visual summarization paths, CLI, FastAPI, Streamlit, Docker, Raycast extension, and agent skill.
 
+[Unreleased]: https://github.com/martinopiaggi/summarize/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.8.0
 [0.7.1]: https://github.com/martinopiaggi/summarize/releases/tag/v0.7.1
 [0.7.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.7.0
 [0.6.0]: https://github.com/martinopiaggi/summarize/releases/tag/v0.6.0

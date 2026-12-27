@@ -25,6 +25,8 @@ flowchart TD
 
 Define your LLM providers and defaults. See [`summarizer.example.yaml`](https://github.com/martinopiaggi/summarize/blob/main/summarizer.example.yaml) for a complete starter file.
 
+Upgrades do not replace your existing `summarizer.yaml`. To add the video preset, merge both `openai` and `openai-vision` below into your existing `providers:` block. The second entry inherits the first via the `&openai` YAML anchor. If you already have an `openai` entry, update it rather than adding a duplicate. Set `OPENAI_API_KEY` in your environment or `.env`.
+
 ```yaml
 default_provider: groq
 

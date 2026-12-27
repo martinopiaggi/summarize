@@ -46,6 +46,8 @@ For videos without dialogue, the `openai-vision` preset uploads the video to Ope
 summarizer --type "Local File" --source "./clip.mp4" --provider openai-vision
 ```
 
+Upgrading from an earlier release? Your existing `summarizer.yaml` stays in place. To use the preset, merge the `openai` and `openai-vision` entries from the [starter config](summarizer.example.yaml) into your `providers` section. Keep your own keys and defaults.
+
 By default, the app requests deletion from OpenAI after each segment. [Opting into retention](https://summarize.martino.im/features/visual-mode#openai-upload-retention) with `openai-upload-ttl-seconds` keeps files on OpenAI until expiry. File IDs stay in process memory only; clearing the local cache does not delete retained uploads.
 
 ### Running again
