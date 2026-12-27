@@ -148,7 +148,8 @@ def process_audio_file(
     input_path: str, output_path: str, playback_speed: float = 1.0
 ) -> None:
     tempo = audio_tempo_filter(playback_speed)
-    command = ["ffmpeg", "-v", "error", "-y", "-i", input_path, "-vn"]
+    # Without -xerror, FFmpeg can return success with a truncated audio track.
+    command = ["ffmpeg", "-v", "error", "-xerror", "-y", "-i", input_path, "-vn"]
     if tempo:
         command.extend(["-filter:a", tempo])
     command.extend([

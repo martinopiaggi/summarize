@@ -99,7 +99,8 @@ def test_unreadable_or_unclassified_media_falls_back(tmp_path, stderr):
     assert list(tmp_path.iterdir()) == [Path(path)]
 
 
-def test_late_aac_corruption_falls_back(tmp_path):
+@pytest.mark.parametrize("intact_quarters", [1, 3])
+def test_late_aac_corruption_falls_back(tmp_path, intact_quarters):
     tone = tmp_path / "tone.m4a"
     try:
         subprocess.run(
@@ -112,7 +113,7 @@ def test_late_aac_corruption_falls_back(tmp_path):
     # Faststart keeps the sample table ahead of the packets we overwrite.
     data = tone.read_bytes()
     damaged = tmp_path / "damaged.m4a"
-    cut = len(data) // 4
+    cut = len(data) * intact_quarters // 4
     damaged.write_bytes(data[:cut] + bytes(len(data) - cut))
     subprocess.run(
         ["ffmpeg", "-xerror", "-i", str(damaged), "-t", "1", "-f", "null", "-"],
