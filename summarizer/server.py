@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
+from summarizer import __version__
 from summarizer.config import MAX_CHUNK_SIZE, MAX_OUTPUT_TOKENS, MAX_PARALLEL_CALLS, MIN_CHUNK_SIZE
 from summarizer.config_file import load_config_file, merge_configs, find_config_file
 from summarizer.core import main
@@ -406,7 +407,7 @@ def create_app(allow_origins: Optional[List[str]] = None) -> FastAPI:
     application = FastAPI(
         title="Summarize API",
         description="Transcribe and summarize videos from any source using any OpenAI-compatible LLM.",
-        version="0.1.0",
+        version=__version__,
     )
 
     if allow_origins is None:

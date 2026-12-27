@@ -3,7 +3,7 @@
   "info": {
     "title": "Summarize API",
     "description": "Transcribe and summarize videos from any source using any OpenAI-compatible LLM.",
-    "version": "0.1.0"
+    "version": "0.8.0"
   },
   "servers": [
     {

@@ -16,7 +16,7 @@ pytest.importorskip("multipart")
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from summarizer import server
+from summarizer import __version__, server
 from summarizer.exceptions import ConfigurationError, UncertainRequest
 
 FILE_CONFIG = {
@@ -377,8 +377,11 @@ def test_blocking_work_stays_off_the_event_loop(client, load_config, run):
 
 
 def test_published_openapi_matches_the_server():
-    published = json.loads(OPENAPI_FILE.read_text(encoding="utf-8"))["components"]["schemas"]
-    current = server.create_app().openapi()["components"]["schemas"]
+    docs = json.loads(OPENAPI_FILE.read_text(encoding="utf-8"))
+    api = server.create_app().openapi()
+    assert docs["info"]["version"] == api["info"]["version"] == __version__
+    published = docs["components"]["schemas"]
+    current = api["components"]["schemas"]
     for name in current.keys() - {"ValidationError", "HTTPValidationError"}:
         assert published[name].get("properties") == current[name].get("properties"), name
         assert published[name].get("required") == current[name].get("required"), name
